@@ -115,7 +115,7 @@ fun CoordinatorMockup(
                     }
                 }
             }
-            DemoNote("Solo administras tu estancia · Datos de demostración")
+            DemoNote("Solo administras tu estancia")
         }
     }
 }

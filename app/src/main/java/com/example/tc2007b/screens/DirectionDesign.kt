@@ -84,7 +84,7 @@ fun DirectionMockup(
                         { onResidence(residence) },
                     )
                 }
-            DemoNote("Solo consulta · Datos de demostración")
+            DemoNote("Solo consulta")
         }
     }
 }
@@ -110,7 +110,7 @@ fun ResidencesMockup(workers: List<Worker>, onResidence: (String) -> Unit) {
                         { onResidence(residence) },
                     )
                 }
-            DemoNote("Solo consulta · Datos de demostración")
+            DemoNote("Solo consulta")
         }
     }
 }
@@ -120,7 +120,7 @@ fun ResidencesMockup(workers: List<Worker>, onResidence: (String) -> Unit) {
 fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String) -> Unit) {
     val people = workers.filter { it.residence == residence && it.active }
     val present = people.count { it.entry != null }
-    val late = people.count { it.entry != null && it.entry > it.start }
+    val late = people.count { it.late }
     val percent = if (people.isEmpty()) 0 else present * 100 / people.size
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Consulta de asistencia", "Dirección · Solo consulta")
@@ -191,7 +191,7 @@ fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String)
                     }
                     Text(
                         worker.type +
-                            if (worker.entry != null && worker.entry > worker.start) " · Retardo"
+                            if (worker.late) " · Retardo"
                             else "",
                         color = Muted,
                         fontSize = 10.sp,
@@ -214,11 +214,11 @@ fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String)
                 }
             }
             Text(
-                "'Sin salida' indica un registro incompleto, no una ausencia. Esta demostración muestra únicamente el día de hoy.",
+                "'Sin salida' indica un registro incompleto, no una ausencia. Se muestra únicamente el día de hoy.",
                 color = Muted,
                 fontSize = 10.sp,
             )
-            DemoNote("Solo consulta · Datos de demostración")
+            DemoNote("Solo consulta")
         }
     }
 }

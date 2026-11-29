@@ -48,6 +48,7 @@ import com.example.tc2007b.components.PrimaryButton
 import com.example.tc2007b.components.ScreenHeader
 import com.example.tc2007b.components.SecondaryButton
 import com.example.tc2007b.model.AttendanceRecord
+import com.example.tc2007b.data.Option
 import com.example.tc2007b.model.Worker
 import com.example.tc2007b.ui.theme.Amber
 import com.example.tc2007b.ui.theme.Green
@@ -67,14 +68,27 @@ import com.example.tc2007b.ui.theme.today
 fun AttendanceMockup(
     residence: String,
     workers: List<Worker>,
+    shifts: List<Option>,
+    rooms: List<Option>,
+    loading: Boolean,
     onBack: () -> Unit,
-    onRegister: (Worker, Boolean) -> Unit,
+    onRegister: (Worker, Boolean, Option?, Int?) -> Unit,
 ) {
     val people = workers.filter { it.residence == residence && it.active }
     var selectedId by rememberSaveable(residence) { mutableIntStateOf(-1) }
     val worker = people.firstOrNull { it.id == selectedId } ?: people.firstOrNull()
     var entry by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(worker?.id) { entry = worker?.entry == null }
+    // Tiene un registro de hoy sin hora de entrada: se le registró una falta
+    val absent = worker != null && worker.attendanceId != null && worker.entry == null
+    // Turno y sala: los del horario de hoy, o los que elija la coordinadora si no tiene horario
+    var shiftId by rememberSaveable { mutableIntStateOf(-1) }
+    var roomId by rememberSaveable { mutableIntStateOf(-1) }
+    LaunchedEffect(worker?.id, shifts.size, rooms.size) {
+        shiftId = worker?.shiftId ?: shifts.firstOrNull()?.id ?: -1
+        roomId = worker?.roomId ?: rooms.firstOrNull()?.id ?: -1
+    }
+    val shift = shifts.firstOrNull { it.id == shiftId }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Registrar asistencia", "$residence · Coordinadora", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -123,12 +137,14 @@ fun AttendanceMockup(
                                 )
                             }
                         }
-                        DetailRow("Horario asignado", "${worker.start}–${worker.end}")
+                        DetailRow("Horario de hoy", "${worker.start}–${worker.end}")
+                        if (worker.room != null) DetailRow("Sala", worker.room)
                         DetailRow("Entrada registrada", worker.entry ?: "Pendiente")
                         DetailRow("Salida registrada", worker.exit ?: "Pendiente")
                         Pill(
                             when {
-                                worker.exit != null -> "Jornada completa"
+                                absent -> "Falta registrada hoy"
+                            worker.exit != null -> "Jornada completa"
                                 worker.entry != null -> "Entrada registrada · Salida pendiente"
                                 else -> "Entrada pendiente"
                             },
@@ -167,9 +183,29 @@ fun AttendanceMockup(
                             }
                         }
                     }
+                    // Sin horario hoy: se elige el turno y la sala antes de registrar la entrada
+                    if (entry && worker.entry == null && !absent && worker.shiftId == null) {
+                        Text(
+                            "No tiene horario asignado hoy. Elige su turno y sala.",
+                            color = Muted,
+                            fontSize = 11.sp,
+                        )
+                        Choice("Turno", shift?.name ?: "Seleccionar", shifts.map { it.name }) {
+                            selected ->
+                            shiftId = shifts.firstOrNull { it.name == selected }?.id ?: -1
+                        }
+                        Choice(
+                            "Sala",
+                            rooms.firstOrNull { it.id == roomId }?.name ?: "Seleccionar",
+                            rooms.map { it.name },
+                        ) { selected ->
+                            roomId = rooms.firstOrNull { it.name == selected }?.id ?: -1
+                        }
+                    }
                     val allowed =
-                        if (entry) worker.entry == null
-                        else worker.entry != null && worker.exit == null
+                        !loading &&
+                            if (entry) worker.entry == null && !absent && shift != null && roomId > 0
+                            else worker.entry != null && worker.exit == null && worker.attendanceId != null
                     Column(
                         Modifier.fillMaxWidth().background(PaleBlue, Shape).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -180,8 +216,11 @@ fun AttendanceMockup(
                         )
                         Text(
                             if (allowed)
-                                "Registrarás la ${if (entry) "entrada" else "salida"} de ${worker.name} en tu estancia. Aún no está confirmada."
-                            else if (entry) "La entrada de esta persona ya está registrada."
+                                "Registrarás la ${if (entry) "entrada" else "salida"} de ${worker.name} en tu estancia."
+                            else if (loading) "Guardando…"
+                            else if (absent) "Esta persona tiene registrada una falta hoy."
+                            else if (entry && worker.entry != null) "La entrada de esta persona ya está registrada."
+                            else if (entry) "Elige el turno y la sala."
                             else if (worker.entry == null)
                                 "Primero registra la entrada de esta persona."
                             else "La salida de esta persona ya está registrada.",
@@ -192,7 +231,7 @@ fun AttendanceMockup(
                     }
                     PrimaryButton(
                         "Registrar ${if (entry) "entrada" else "salida"} · $clock",
-                        { onRegister(worker, entry) },
+                        { onRegister(worker, entry, shift, roomId) },
                         if (entry) Icons.Default.Login else Icons.Default.Logout,
                         enabled = allowed,
                     )

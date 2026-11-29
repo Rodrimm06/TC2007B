@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -48,6 +47,7 @@ import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.PrimaryButton
 import com.example.tc2007b.components.ScreenHeader
 import com.example.tc2007b.components.SecondaryButton
+import com.example.tc2007b.data.Repository
 import com.example.tc2007b.model.Worker
 import com.example.tc2007b.ui.theme.Green
 import com.example.tc2007b.ui.theme.Ink
@@ -157,52 +157,28 @@ fun StaffMockup(
     }
 }
 
-// Formulario para agregar personal
+// Formulario para agregar personal (RF-02: solo nombre y tipo, RNF-11)
 @Composable
 fun AddWorkerMockup(
     residence: String,
+    loading: Boolean,
     onBack: () -> Unit,
-    onSave: (String, String, String, String) -> Unit,
+    onSave: (String, String) -> Unit,
 ) {
+    val types = Repository.tipos.map { it.second }
     var name by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf("Auxiliar educativa") }
-    var start by rememberSaveable { mutableStateOf("08:00") }
-    var end by rememberSaveable { mutableStateOf("16:00") }
+    var type by rememberSaveable { mutableStateOf(types.first()) }
     var error by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Agregar personal", "Coordinadora · $residence", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                "Completa los datos y el horario habitual. Todos los campos son obligatorios.",
+                "Solo se registran el nombre y el tipo de personal.",
                 color = Muted,
                 fontSize = 11.sp,
             )
             Column { Field("Nombre completo", name, { name = it }) }
-            Choice(
-                "Puesto",
-                type,
-                listOf(
-                    "Auxiliar educativa",
-                    "Educadora",
-                    "Cocinera",
-                    "Limpieza",
-                    "Cuidador",
-                    "Guardia",
-                    "Encargada",
-                ),
-            ) {
-                type = it
-            }
-            Text("Horario asignado", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Field("Entrada", start, { start = it }, Icons.Default.Schedule)
-                }
-                Column(Modifier.weight(1f)) {
-                    Field("Salida", end, { end = it }, Icons.Default.Schedule)
-                }
-            }
-            Text("Formato de 24 horas · Lunes a viernes", color = Muted, fontSize = 10.sp)
+            Choice("Tipo de personal", type, types) { type = it }
             Text("Estancia asignada", color = Muted, fontSize = 10.sp)
             Row(
                 Modifier.fillMaxWidth()
@@ -218,24 +194,15 @@ fun AddWorkerMockup(
             if (error.isNotEmpty())
                 Text(error, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
             PrimaryButton(
-                "Guardar personal",
+                if (loading) "Guardando…" else "Guardar personal",
                 {
-                    val validTime = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
-                    error =
-                        when {
-                            name.isBlank() -> "Completa todos los campos."
-                            !validTime.matches(start) || !validTime.matches(end) ->
-                                "Escribe el horario en formato HH:mm."
-                            start >= end -> "La salida debe ser posterior a la entrada."
-                            else -> ""
-                        }
-                    if (error.isEmpty())
-                        onSave(name.trim(), type, start, end)
+                    error = if (name.isBlank()) "Escribe el nombre completo." else ""
+                    if (error.isEmpty()) onSave(name.trim(), type)
                 },
                 Icons.Default.Check,
+                enabled = !loading,
             )
             SecondaryButton("Cancelar", onBack)
-            DemoNote()
         }
     }
 }
@@ -250,7 +217,8 @@ fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
             else {
                 Text(worker.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text(worker.type, color = Muted)
-                Text("Horario: ${worker.start}–${worker.end}", color = Ink)
+                Text("Horario de hoy: ${worker.start}–${worker.end}", color = Ink)
+                if (worker.room != null) Text("Sala: ${worker.room}", color = Ink)
                 Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
                 Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)
             }

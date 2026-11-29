@@ -270,7 +270,7 @@ def iniciar_sesion(request: Request, l: login):
 	valido = bcrypt.checkpw(password, guardado.encode())
 	if u is None or u["password_hash"] is None or not valido:
 		raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
-	return {"access_token": crear_token(u), "token_type": "bearer", "rol": u["rol"], "estancia_id": u["estancia_id"]}
+	return {"access_token": crear_token(u), "token_type": "bearer", "rol": u["rol"], "estancia_id": u["estancia_id"], "nombre": u["nombre"]}
 
 
 esquema = HTTPBearer(auto_error=False)

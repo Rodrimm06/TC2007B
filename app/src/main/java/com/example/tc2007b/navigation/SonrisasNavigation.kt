@@ -3,12 +3,15 @@ package com.example.tc2007b.navigation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,11 +22,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.tc2007b.components.BottomMenu
+import com.example.tc2007b.data.ApiClient
+import com.example.tc2007b.data.ApiException
+import com.example.tc2007b.data.Option
+import com.example.tc2007b.data.Repository
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.User
 import com.example.tc2007b.model.Worker
-import com.example.tc2007b.model.getDemoRecords
-import com.example.tc2007b.model.getDemoWorkers
 import com.example.tc2007b.model.role
 import com.example.tc2007b.screens.AddWorkerMockup
 import com.example.tc2007b.screens.AttendanceMockup
@@ -36,7 +41,7 @@ import com.example.tc2007b.screens.ResidencesMockup
 import com.example.tc2007b.screens.StaffMockup
 import com.example.tc2007b.screens.WorkerDetail
 import com.example.tc2007b.ui.theme.Background
-import com.example.tc2007b.ui.theme.clock
+import kotlinx.coroutines.launch
 
 // Regresa al inicio de sesión si el usuario no tiene acceso
 @Composable
@@ -44,24 +49,41 @@ fun noAccess(onVolver: () -> Unit) {
     LaunchedEffect(Unit) { onVolver() }
 }
 
+// Mensaje para mostrar cuando falla una llamada a la API
+fun mensajeDeError(e: Throwable): String =
+    when {
+        ApiClient.esSinConexion(e) -> "No se pudo conectar con el servidor. Revisa tu conexión."
+        e is ApiException -> e.message ?: "Error del servidor"
+        else -> "Ocurrió un error inesperado."
+    }
+
+// Registros de hoy (entradas y salidas) para "Registros recientes", del más nuevo al más viejo
+fun recordsFrom(workers: List<Worker>): List<AttendanceRecord> =
+    workers
+        .flatMap { w ->
+            listOfNotNull(
+                w.entry?.let { AttendanceRecord(w.id, w.name, w.type, it, true, w.residence) },
+                w.exit?.let { AttendanceRecord(w.id, w.name, w.type, it, false, w.residence) },
+            )
+        }
+        .sortedByDescending { it.time }
+
 @Composable
 fun SonrisasApp() {
     val nav = rememberNavController()
-    val workers = remember { mutableStateListOf<Worker>().apply { addAll(getDemoWorkers()) } }
-    val records = remember {
-        mutableStateListOf<AttendanceRecord>().apply { addAll(getDemoRecords()) }
-    }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val workers = remember { mutableStateListOf<Worker>() }
+    val shifts = remember { mutableStateListOf<Option>() }
+    val rooms = remember { mutableStateListOf<Option>() }
     var user by remember { mutableStateOf<User?>(null) }
-    var selectedResidence by rememberSaveable { mutableStateOf("Estancia Arcoíris") }
+    var loading by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf<String?>(null) }
+    var selectedResidence by rememberSaveable { mutableStateOf("") }
     var lastRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
     val current = user
     val isDirection = current?.role == role.direccion
-    val ownResidence =
-        when (current?.residence_id) {
-            2 -> "Los Girasoles"
-            3 -> "Pequeños Pasos"
-            else -> "Estancia Arcoíris"
-        }
+    val ownResidence = current?.residence ?: ""
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
 
@@ -69,9 +91,52 @@ fun SonrisasApp() {
     val toLogin = {
         nav.navigate(ScreenNames.Login.route) { popUpTo(nav.graph.id) { inclusive = true } }
     }
+    // Al cerrar sesión se borran el token y los datos de la estancia (dispositivo compartido)
     val logOut = {
+        Repository.logout()
         user = null
+        workers.clear()
+        shifts.clear()
+        rooms.clear()
         toLogin()
+    }
+
+    // Vuelve a pedir a la API los datos que ve el usuario
+    suspend fun refresh() {
+        val u = user ?: return
+        if (u.role == role.coordinacion) {
+            val data = Repository.residence(u.residence_id, u.residence)
+            workers.clear()
+            workers.addAll(data.workers)
+            shifts.clear()
+            shifts.addAll(data.shifts)
+            rooms.clear()
+            rooms.addAll(data.rooms)
+        } else {
+            val all = Repository.allResidences()
+            workers.clear()
+            workers.addAll(all)
+            if (selectedResidence.isEmpty()) selectedResidence = all.firstOrNull()?.residence ?: ""
+        }
+    }
+
+    // Ejecuta una acción contra la API; si el token venció regresa al login
+    fun run(action: suspend () -> Unit) {
+        scope.launch {
+            loading = true
+            try {
+                action()
+            } catch (e: Exception) {
+                if (e is ApiException && e.code == 401 && user != null) {
+                    logOut()
+                    loginError = "Tu sesión terminó. Vuelve a iniciar sesión."
+                } else {
+                    snackbar.showSnackbar(mensajeDeError(e))
+                }
+            } finally {
+                loading = false
+            }
+        }
     }
 
     val barRoutes =
@@ -98,6 +163,7 @@ fun SonrisasApp() {
 
     Scaffold(
         containerColor = Background,
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (current != null && route in barRoutes) {
                 BottomMenu(menuPage, isDirection) { page ->
@@ -128,16 +194,27 @@ fun SonrisasApp() {
             modifier = Modifier.fillMaxSize().padding(innerPadding),
         ) {
             composable(ScreenNames.Login.route) {
-                LoginMockup { logged ->
-                    user = logged
-                    val destination =
-                        if (logged.role == role.direccion) {
-                            ScreenNames.Direction.route
-                        } else {
-                            ScreenNames.Coordinator.route
+                LoginMockup(loading, loginError) { correo, password ->
+                    scope.launch {
+                        loading = true
+                        loginError = null
+                        try {
+                            val logged = Repository.login(correo, password)
+                            user = logged
+                            refresh()
+                            val destination =
+                                if (logged.role == role.direccion) ScreenNames.Direction.route
+                                else ScreenNames.Coordinator.route
+                            nav.navigate(destination) {
+                                popUpTo(ScreenNames.Login.route) { inclusive = true }
+                            }
+                        } catch (e: Exception) {
+                            Repository.logout()
+                            user = null
+                            loginError = mensajeDeError(e)
+                        } finally {
+                            loading = false
                         }
-                    nav.navigate(destination) {
-                        popUpTo(ScreenNames.Login.route) { inclusive = true }
                     }
                 }
             }
@@ -145,11 +222,12 @@ fun SonrisasApp() {
                 if (current == null || current.role != role.coordinacion) {
                     noAccess(toLogin)
                 } else {
+                    LaunchedEffect(Unit) { run { refresh() } }
                     CoordinatorMockup(
                         current.name,
                         ownResidence,
                         workers,
-                        records,
+                        recordsFrom(workers),
                         onAttendance = { nav.navigate(ScreenNames.Attendance.route) },
                         onStaff = { nav.navigate(ScreenNames.Staff.route) },
                         onLogout = logOut,
@@ -174,21 +252,15 @@ fun SonrisasApp() {
                 if (current == null || current.role != role.coordinacion) {
                     noAccess(toLogin)
                 } else {
-                    AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }) {
+                    AddWorkerMockup(ownResidence, loading, onBack = { nav.popBackStack() }) {
                         name,
-                        type,
-                        start,
-                        end ->
-                        var nextId = 1
-                        for (person in workers) {
-                            if (person.id >= nextId) {
-                                nextId = person.id + 1
-                            }
+                        type ->
+                        run {
+                            Repository.addWorker(current.residence_id, name, type)
+                            refresh()
+                            nav.popBackStack()
+                            snackbar.showSnackbar("$name quedó registrada en el personal.")
                         }
-                        workers.add(
-                            Worker(nextId, name, type, ownResidence, start = start, end = end)
-                        )
-                        nav.popBackStack()
                     }
                 }
             }
@@ -208,21 +280,23 @@ fun SonrisasApp() {
                 if (current == null || current.role != role.coordinacion) {
                     noAccess(toLogin)
                 } else {
-                    AttendanceMockup(ownResidence, workers, onBack = { nav.popBackStack() }) {
-                        worker,
-                        isEntry ->
-                        val index =
-                            workers.indexOfFirst {
-                                it.id == worker.id && it.residence == ownResidence
-                            }
-                        if (index >= 0) {
-                            val time = clock
+                    AttendanceMockup(
+                        ownResidence,
+                        workers,
+                        shifts,
+                        rooms,
+                        loading,
+                        onBack = { nav.popBackStack() },
+                    ) { worker, isEntry, shift, roomId ->
+                        run {
+                            val time = Repository.ahora()
                             if (isEntry) {
-                                workers[index] = worker.copy(entry = time, exit = null)
+                                Repository.registerEntry(worker, shift!!, roomId!!, time)
                             } else {
-                                workers[index] = worker.copy(exit = time)
+                                Repository.registerExit(worker.attendanceId!!, time)
                             }
-                            val record =
+                            refresh()
+                            lastRecord =
                                 AttendanceRecord(
                                     worker.id,
                                     worker.name,
@@ -231,8 +305,6 @@ fun SonrisasApp() {
                                     isEntry,
                                     ownResidence,
                                 )
-                            records.add(0, record)
-                            lastRecord = record
                             nav.navigate(ScreenNames.AttendanceConfirmation.route)
                         }
                     }
@@ -254,6 +326,7 @@ fun SonrisasApp() {
                 if (current == null || current.role != role.direccion) {
                     noAccess(toLogin)
                 } else {
+                    LaunchedEffect(Unit) { run { refresh() } }
                     DirectionMockup(
                         current.name,
                         workers,

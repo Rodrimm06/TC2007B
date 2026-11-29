@@ -40,7 +40,7 @@ fun PercentCard(workers: List<Worker>, title: String, general: Boolean = false) 
     val active = workers.filter { it.active }
     val present = active.count { it.entry != null }
     val absent = active.size - present
-    val late = active.count { it.entry != null && it.entry > it.start }
+    val late = active.count { it.late }
     val percent = if (active.isEmpty()) 0 else present * 100 / active.size
     Column(Modifier.fillMaxWidth().background(PaleTeal, Shape).padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -147,7 +147,7 @@ fun DetailRow(label: String, value: String) {
 fun ResidenceCard(name: String, workers: List<Worker>, onClick: () -> Unit) {
     val active = workers.filter { it.active }
     val present = active.count { it.entry != null }
-    val late = active.count { it.entry != null && it.entry > it.start }
+    val late = active.count { it.late }
     val percentage = if (active.isEmpty()) 0 else present * 100 / active.size
     Column(
         Modifier.fillMaxWidth()

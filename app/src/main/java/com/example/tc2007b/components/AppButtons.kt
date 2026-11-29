@@ -67,7 +67,7 @@ fun SecondaryButton(text: String, onClick: () -> Unit, icon: ImageVector? = null
 
 // Aviso de que se usan datos de demostración
 @Composable
-fun DemoNote(text: String = "Datos de demostración") {
+fun DemoNote(text: String = "Información en línea · Sonrisas de Cristal") {
     Text(
         text,
         Modifier.fillMaxWidth().padding(vertical = 14.dp),
