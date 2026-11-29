@@ -3,6 +3,7 @@ package com.example.tc2007b.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.tc2007b.data.serviceZone
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -22,8 +23,8 @@ val Shape = RoundedCornerShape(14.dp)
 val locale = Locale.forLanguageTag("es-MX")
 val today: String
     get() =
-        LocalDate.now()
+        LocalDate.now(serviceZone)
             .format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM 'de' yyyy", locale))
             .replaceFirstChar { it.uppercase(locale) }
 val clock: String
-    get() = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+    get() = LocalTime.now(serviceZone).format(DateTimeFormatter.ofPattern("HH:mm"))

@@ -1,17 +1,28 @@
 package com.example.tc2007b.navigation
 
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -19,24 +30,39 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.tc2007b.components.BottomMenu
+import com.example.tc2007b.data.ApiError
+import com.example.tc2007b.data.ApiSession
+import com.example.tc2007b.data.AppData
+import com.example.tc2007b.data.AppSnapshot
+import com.example.tc2007b.data.SessionStore
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.User
 import com.example.tc2007b.model.Worker
 import com.example.tc2007b.model.getDemoRecords
 import com.example.tc2007b.model.getDemoWorkers
 import com.example.tc2007b.model.role
+import com.example.tc2007b.screens.AddAccount
 import com.example.tc2007b.screens.AddWorkerMockup
 import com.example.tc2007b.screens.AttendanceMockup
 import com.example.tc2007b.screens.ConfirmationMockup
 import com.example.tc2007b.screens.CoordinatorMockup
 import com.example.tc2007b.screens.DirectionMockup
 import com.example.tc2007b.screens.LoginMockup
+import com.example.tc2007b.screens.PendingScreen
 import com.example.tc2007b.screens.ReportMockup
 import com.example.tc2007b.screens.ResidencesMockup
 import com.example.tc2007b.screens.StaffMockup
 import com.example.tc2007b.screens.WorkerDetail
 import com.example.tc2007b.ui.theme.Background
+import com.example.tc2007b.ui.theme.Ink
+import com.example.tc2007b.ui.theme.PaleBlue
 import com.example.tc2007b.ui.theme.clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 // Regresa al inicio de sesión si el usuario no tiene acceso
 @Composable
@@ -44,76 +70,218 @@ fun noAccess(onVolver: () -> Unit) {
     LaunchedEffect(Unit) { onVolver() }
 }
 
+private fun message(error: Exception): String = when (error) {
+    is ApiError -> error.message.orEmpty()
+    is IOException -> "No se pudo conectar con el servidor."
+    else -> "No se pudo completar la operación."
+}
+
 @Composable
 fun SonrisasApp() {
-    val nav = rememberNavController()
-    val workers = remember { mutableStateListOf<Worker>().apply { addAll(getDemoWorkers()) } }
-    val records = remember {
-        mutableStateListOf<AttendanceRecord>().apply { addAll(getDemoRecords()) }
-    }
-    var user by remember { mutableStateOf<User?>(null) }
-    var selectedResidence by rememberSaveable { mutableStateOf("Estancia Arcoíris") }
+    val context = LocalContext.current.applicationContext
+    val store = remember { SessionStore(context) }
+    val data = remember { AppData(context) }
+    val scope = rememberCoroutineScope()
+    var credentials by remember { mutableStateOf<ApiSession?>(null) }
+    var demoUser by remember { mutableStateOf<User?>(null) }
+    var savedServer by remember { mutableStateOf("") }
+    var ready by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var online by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf(AppSnapshot()) }
+    var loginError by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
+    var accountError by remember { mutableStateOf("") }
+    var selectedResidence by rememberSaveable { mutableStateOf("") }
     var lastRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
-    val current = user
-    val isDirection = current?.role == role.direccion
-    val ownResidence =
-        when (current?.residence_id) {
-            2 -> "Los Girasoles"
-            3 -> "Pequeños Pasos"
-            else -> "Estancia Arcoíris"
-        }
-    val entry by nav.currentBackStackEntryAsState()
-    val route = entry?.destination?.route
+    val demoWorkers = remember { mutableStateListOf<Worker>().apply { addAll(getDemoWorkers()) } }
+    val demoRecords = remember { mutableStateListOf<AttendanceRecord>().apply { addAll(getDemoRecords()) } }
 
-    // Manda al inicio de sesión y borra el historial de navegación
-    val toLogin = {
-        nav.navigate(ScreenNames.Login.route) { popUpTo(nav.graph.id) { inclusive = true } }
+    LaunchedEffect(Unit) {
+        try {
+            savedServer = store.lastServer()
+            val saved = store.read()
+            if (saved != null) {
+                snapshot = data.snapshot(saved)
+                credentials = saved
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            loginError = "No se pudo recuperar la sesión. Inicia sesión de nuevo."
+        } finally {
+            ready = true
+        }
     }
-    val logOut = {
-        user = null
+    if (!ready) {
+        Text("Cargando…", Modifier.padding(20.dp), color = Ink)
+        return
+    }
+
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val session = credentials
+    val profile = session?.profile ?: demoUser?.role
+    val direction = profile == role.direccion
+    val demo = session == null
+    val name = session?.email?.substringBefore('@') ?: demoUser?.name.orEmpty()
+    val workers = if (demo) demoWorkers else snapshot.workers
+    val records = if (demo) demoRecords else snapshot.records
+    val offices = if (demo) workers.map { it.residence }.distinct() else snapshot.residences.map { it.name }
+    val ownResidence = if (session == null) demoUser?.residence.orEmpty()
+        else snapshot.residences.firstOrNull { it.id == session.residenceId }?.name ?: "Estancia ${session.residenceId}"
+
+    fun goHome() {
+        val destination = if (credentials?.profile == role.direccion || demoUser?.role == role.direccion)
+            ScreenNames.Direction.route else ScreenNames.Coordinator.route
+        nav.navigate(destination) {
+            popUpTo(nav.graph.id) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
+    fun toLogin() {
+        nav.navigate(ScreenNames.Login.route) {
+            popUpTo(nav.graph.id) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
+    suspend fun closeSession(active: ApiSession, explanation: String) {
+        if (credentials != active) return
+        credentials = null
+        snapshot = AppSnapshot()
+        lastRecord = null
+        selectedResidence = ""
+        refreshing = false
+        notice = ""
+        accountError = ""
+        loginError = explanation
         toLogin()
+        try {
+            withContext(NonCancellable) {
+                store.clear()
+                data.logout(active)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            loginError = "Cierra la aplicación y vuelve a iniciar sesión."
+        }
     }
 
-    val barRoutes =
-        listOf(
-            ScreenNames.Coordinator.route,
-            ScreenNames.Staff.route,
-            ScreenNames.Attendance.route,
-            ScreenNames.AttendanceConfirmation.route,
-            ScreenNames.Direction.route,
-            ScreenNames.Residences.route,
-            ScreenNames.Reports.route,
-        )
-    val menuPage =
-        when (route) {
-            ScreenNames.Coordinator.route -> "home"
-            ScreenNames.Staff.route -> "staff"
-            ScreenNames.Attendance.route -> "attendance"
-            ScreenNames.AttendanceConfirmation.route -> "confirmed"
-            ScreenNames.Direction.route -> "summary"
-            ScreenNames.Residences.route -> "residences"
-            ScreenNames.Reports.route -> "reports"
-            else -> ""
+    suspend fun refresh(active: ApiSession) {
+        if (credentials != active || refreshing || !data.connected()) return
+        refreshing = true
+        try {
+            data.reconcile(active)
+            if (credentials == active) notice = ""
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (credentials == active) {
+                if (error is ApiError && error.status == 401) {
+                    closeSession(active, message(error))
+                } else {
+                    notice = message(error)
+                }
+            }
+        } finally {
+            if (credentials == active) {
+                try {
+                    snapshot = data.snapshot(active)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    notice = message(error)
+                } finally {
+                    refreshing = false
+                }
+            }
         }
+    }
+
+    fun logout() {
+        if (busy) return
+        val active = credentials
+        if (active == null) {
+            demoUser = null
+            lastRecord = null
+            selectedResidence = ""
+            toLogin()
+        } else {
+            busy = true
+            scope.launch {
+                try { closeSession(active, "") } finally { busy = false }
+            }
+        }
+    }
+
+    LaunchedEffect(session) {
+        val active = session ?: return@LaunchedEffect
+        data.connectionChanges().collect { connected ->
+            online = connected
+            if (connected) refresh(active)
+        }
+    }
+    LaunchedEffect(session) {
+        val active = session ?: return@LaunchedEffect
+        delay((active.expires * 1000 - System.currentTimeMillis()).coerceAtLeast(0))
+        closeSession(active, "La sesión venció. Conéctate para iniciar sesión.")
+    }
+
+    val menuPage = when (route) {
+        ScreenNames.Coordinator.route -> "home"
+        ScreenNames.Staff.route -> "staff"
+        ScreenNames.Attendance.route -> "attendance"
+        ScreenNames.AttendanceConfirmation.route -> "confirmed"
+        ScreenNames.Direction.route -> "summary"
+        ScreenNames.Residences.route -> "residences"
+        ScreenNames.Reports.route -> "reports"
+        else -> ""
+    }
+    val accountRoute = "add_account"
+    val pendingRoute = "pending_sync"
 
     Scaffold(
         containerColor = Background,
-        bottomBar = {
-            if (current != null && route in barRoutes) {
-                BottomMenu(menuPage, isDirection) { page ->
-                    val destination =
-                        when (page) {
-                            "home" -> ScreenNames.Coordinator.route
-                            "staff" -> ScreenNames.Staff.route
-                            "attendance" -> ScreenNames.Attendance.route
-                            "summary" -> ScreenNames.Direction.route
-                            "residences" -> ScreenNames.Residences.route
-                            else -> ScreenNames.Reports.route
+        topBar = {
+            if (session != null && route != ScreenNames.Login.route) {
+                val pending = snapshot.queued.size
+                Column(Modifier.fillMaxWidth().background(PaleBlue).padding(horizontal = 12.dp)) {
+                    if (notice.isNotBlank() || !online || refreshing || pending > 0 || !snapshot.hasData) {
+                        val status = when {
+                            !online -> "Sin conexión · datos del dispositivo"
+                            refreshing -> "Actualizando datos…"
+                            notice.isNotBlank() -> notice
+                            pending > 0 -> "$pending registro(s) por enviar"
+                            else -> "Carga los datos de tu estancia."
                         }
+                        Text(status, Modifier.padding(top = 6.dp), fontSize = 11.sp, color = Ink)
+                        if (pending > 0 && route != pendingRoute) {
+                            TextButton(onClick = { nav.navigate(pendingRoute) }) { Text("Ver pendientes ($pending)") }
+                        } else if (online && !refreshing && (notice.isNotBlank() || !snapshot.hasData)) {
+                            TextButton(onClick = { scope.launch { refresh(session) } }) { Text("Actualizar") }
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            if (profile != null && menuPage.isNotEmpty()) {
+                BottomMenu(menuPage, direction) { page ->
+                    val destination = when (page) {
+                        "home" -> ScreenNames.Coordinator.route
+                        "staff" -> ScreenNames.Staff.route
+                        "attendance" -> ScreenNames.Attendance.route
+                        "summary" -> ScreenNames.Direction.route
+                        "residences" -> ScreenNames.Residences.route
+                        else -> ScreenNames.Reports.route
+                    }
                     nav.navigate(destination) {
-                        val start =
-                            if (isDirection) ScreenNames.Direction.route
-                            else ScreenNames.Coordinator.route
+                        val start = if (direction) ScreenNames.Direction.route else ScreenNames.Coordinator.route
                         popUpTo(start) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
@@ -121,168 +289,204 @@ fun SonrisasApp() {
                 }
             }
         },
-    ) { innerPadding ->
-        NavHost(
-            navController = nav,
-            startDestination = ScreenNames.Login.route,
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-        ) {
+    ) { padding ->
+        NavHost(nav, ScreenNames.Login.route, Modifier.fillMaxSize().padding(padding)) {
             composable(ScreenNames.Login.route) {
-                LoginMockup { logged ->
-                    user = logged
-                    val destination =
-                        if (logged.role == role.direccion) {
-                            ScreenNames.Direction.route
-                        } else {
-                            ScreenNames.Coordinator.route
-                        }
-                    nav.navigate(destination) {
-                        popUpTo(ScreenNames.Login.route) { inclusive = true }
-                    }
-                }
-            }
-            composable(ScreenNames.Coordinator.route) {
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
+                if (credentials != null) {
+                    LaunchedEffect(credentials) { goHome() }
                 } else {
-                    CoordinatorMockup(
-                        current.name,
-                        ownResidence,
-                        workers,
-                        records,
-                        onAttendance = { nav.navigate(ScreenNames.Attendance.route) },
-                        onStaff = { nav.navigate(ScreenNames.Staff.route) },
-                        onLogout = logOut,
-                    )
-                }
-            }
-            composable(ScreenNames.Staff.route) {
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
-                } else {
-                    StaffMockup(
-                        ownResidence,
-                        workers,
-                        onAdd = { nav.navigate(ScreenNames.StaffAdd.route) },
-                        onPerson = { person ->
-                            nav.navigate(ScreenNames.StaffHandle.createRoute(person.id))
+                    LoginMockup(savedServer, busy, loginError,
+                        onSubmit = { server, email, password ->
+                            if (!busy) {
+                                busy = true
+                                loginError = ""
+                                scope.launch {
+                                    try {
+                                        val active = data.login(server, email, password)
+                                        store.save(active)
+                                        savedServer = active.server
+                                        snapshot = data.snapshot(active)
+                                        online = data.connected()
+                                        selectedResidence = ""
+                                        credentials = active
+                                        goHome()
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (error: Exception) {
+                                        loginError = message(error)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        onDemo = { user ->
+                            demoUser = user
+                            selectedResidence = ""
+                            goHome()
                         },
                     )
                 }
             }
+            composable(ScreenNames.Coordinator.route) {
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else CoordinatorMockup(name, ownResidence, workers, records,
+                    onAttendance = { nav.navigate(ScreenNames.Attendance.route) },
+                    onStaff = { nav.navigate(ScreenNames.Staff.route) }, onLogout = ::logout, demo = demo)
+            }
+            composable(ScreenNames.Staff.route) {
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else StaffMockup(ownResidence, workers, onAdd = { nav.navigate(ScreenNames.StaffAdd.route) },
+                    onPerson = { nav.navigate(ScreenNames.StaffHandle.createRoute(it.id)) }, demo = demo)
+            }
             composable(ScreenNames.StaffAdd.route) {
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
-                } else {
-                    AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }) {
-                        name,
-                        email,
-                        phone,
-                        type,
-                        start,
-                        end ->
-                        var nextId = 1
-                        for (person in workers) {
-                            if (person.id >= nextId) {
-                                nextId = person.id + 1
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }, demo = demo, busy = busy) {
+                    workerName, email, phone, position, start, end ->
+                    if (session == null) {
+                        val id = (demoWorkers.maxOfOrNull { it.id } ?: 0) + 1
+                        demoWorkers.add(Worker(id, workerName, position, ownResidence, email, phone, start, end))
+                        nav.popBackStack()
+                    } else if (!busy) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                data.queueStaff(session, workerName, position)
+                                snapshot = data.snapshot(session)
+                                nav.popBackStack()
+                                refresh(session)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                notice = message(error)
+                            } finally {
+                                busy = false
                             }
                         }
-                        workers.add(
-                            Worker(nextId, name, type, ownResidence, email, phone, start, end)
-                        )
-                        nav.popBackStack()
                     }
                 }
             }
-            composable(
-                route = ScreenNames.StaffHandle.route,
-                arguments = listOf(navArgument("id") { type = NavType.IntType }),
-            ) { backStackEntry ->
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
-                } else {
-                    val id = backStackEntry.arguments?.getInt("id")
-                    val person = workers.firstOrNull { it.id == id && it.residence == ownResidence }
-                    WorkerDetail(person, onBack = { nav.popBackStack() })
+            composable(ScreenNames.StaffHandle.route, listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else {
+                    val id = entry.arguments?.getInt("id")
+                    WorkerDetail(workers.firstOrNull { it.id == id && it.residence == ownResidence },
+                        onBack = { nav.popBackStack() }, demo = demo)
                 }
             }
             composable(ScreenNames.Attendance.route) {
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
-                } else {
-                    AttendanceMockup(ownResidence, workers, onBack = { nav.popBackStack() }) {
-                        worker,
-                        isEntry ->
-                        val index =
-                            workers.indexOfFirst {
-                                it.id == worker.id && it.residence == ownResidence
-                            }
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else AttendanceMockup(ownResidence, workers, onBack = { nav.popBackStack() }, demo = demo,
+                    busy = busy, shifts = snapshot.shifts, rooms = snapshot.rooms) { worker, isEntry, shift, room ->
+                    if (session == null) {
+                        val index = demoWorkers.indexOfFirst { it.id == worker.id }
                         if (index >= 0) {
                             val time = clock
-                            if (isEntry) {
-                                workers[index] = worker.copy(entry = time, exit = null)
-                            } else {
-                                workers[index] = worker.copy(exit = time)
-                            }
-                            val record =
-                                AttendanceRecord(
-                                    worker.id,
-                                    worker.name,
-                                    worker.type,
-                                    time,
-                                    isEntry,
-                                    ownResidence,
-                                )
-                            records.add(0, record)
+                            demoWorkers[index] = if (isEntry) worker.copy(entry = time, exit = null) else worker.copy(exit = time)
+                            val record = AttendanceRecord(worker.id, worker.name, worker.type, time, isEntry, worker.residence)
+                            demoRecords.add(0, record)
                             lastRecord = record
                             nav.navigate(ScreenNames.AttendanceConfirmation.route)
+                        }
+                    } else if (!busy && shift != null && room > 0) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                lastRecord = data.queueAttendance(session, worker, isEntry, shift, room)
+                                snapshot = data.snapshot(session)
+                                nav.navigate(ScreenNames.AttendanceConfirmation.route)
+                                refresh(session)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                notice = message(error)
+                            } finally {
+                                busy = false
+                            }
                         }
                     }
                 }
             }
             composable(ScreenNames.AttendanceConfirmation.route) {
-                if (current == null || current.role != role.coordinacion) {
-                    noAccess(toLogin)
-                } else {
-                    ConfirmationMockup(
-                        lastRecord,
-                        workers,
-                        onAgain = { nav.popBackStack() },
-                        onHome = { nav.navigate(ScreenNames.Coordinator.route) },
-                    )
-                }
-            }
-            composable(ScreenNames.Direction.route) {
-                if (current == null || current.role != role.direccion) {
-                    noAccess(toLogin)
-                } else {
-                    DirectionMockup(
-                        current.name,
-                        workers,
-                        onResidence = { residence ->
-                            selectedResidence = residence
-                            nav.navigate(ScreenNames.Reports.route)
-                        },
-                        onLogout = logOut,
-                    )
-                }
-            }
-            composable(ScreenNames.Residences.route) {
-                if (current == null || current.role != role.direccion) {
-                    noAccess(toLogin)
-                } else {
-                    ResidencesMockup(workers) { residence ->
-                        selectedResidence = residence
-                        nav.navigate(ScreenNames.Reports.route)
+                if (profile != role.coordinacion) noAccess(::toLogin)
+                else {
+                    val last = lastRecord
+                    if (last == null) {
+                        LaunchedEffect(Unit) { goHome() }
+                    } else {
+                        val queued = !demo && snapshot.queued.any {
+                            it.kind == (if (last.isEntry) "entrada" else "salida") &&
+                                org.json.JSONObject(it.contents).optInt("id_personal") == last.workerId
+                        }
+                        ConfirmationMockup(last, workers, onAgain = { nav.popBackStack() }, onHome = ::goHome,
+                            demo = demo, queued = queued)
                     }
                 }
             }
-            composable(ScreenNames.Reports.route) {
-                if (current == null || current.role != role.direccion) {
-                    noAccess(toLogin)
-                } else {
-                    ReportMockup(workers, selectedResidence) { selectedResidence = it }
+            composable(ScreenNames.Direction.route) {
+                if (!direction) noAccess(::toLogin)
+                else DirectionMockup(name, workers, onResidence = {
+                    selectedResidence = it
+                    nav.navigate(ScreenNames.Reports.route)
+                }, onLogout = ::logout, residences = offices, onAddAccount = if (session == null) null else {
+                    { accountError = ""; nav.navigate(accountRoute) }
+                }, demo = demo)
+            }
+            composable(ScreenNames.Residences.route) {
+                if (!direction) noAccess(::toLogin)
+                else ResidencesMockup(workers, offices, demo) {
+                    selectedResidence = it
+                    nav.navigate(ScreenNames.Reports.route)
                 }
+            }
+            composable(ScreenNames.Reports.route) {
+                if (!direction) noAccess(::toLogin)
+                else ReportMockup(workers, selectedResidence.takeIf { it in offices } ?: offices.firstOrNull().orEmpty(),
+                    offices, demo) { selectedResidence = it }
+            }
+            composable(accountRoute) {
+                if (session == null || !direction) noAccess(::toLogin)
+                else AddAccount(snapshot.residences, busy, online, accountError, onBack = { nav.popBackStack() }) {
+                    accountName, email, password, accountProfile, office ->
+                    if (!busy) {
+                        busy = true
+                        accountError = ""
+                        scope.launch {
+                            try {
+                                data.newAccount(session, accountName, email, password, accountProfile, office)
+                                Toast.makeText(context, "Cuenta registrada.", Toast.LENGTH_SHORT).show()
+                                nav.popBackStack()
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                if (error is ApiError && error.status == 401) closeSession(session, message(error))
+                                else accountError = message(error)
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                }
+            }
+            composable(pendingRoute) {
+                if (session == null || profile != role.coordinacion) noAccess(::toLogin)
+                else PendingScreen(snapshot.queued, refreshing || busy, onBack = { nav.popBackStack() },
+                    onRetry = {
+                        scope.launch {
+                            data.retry(session)
+                            snapshot = data.snapshot(session)
+                            refresh(session)
+                        }
+                    },
+                    onDiscard = { id ->
+                        scope.launch {
+                            val item = snapshot.queued.firstOrNull { it.id == id }
+                            data.discard(session, id)
+                            if (item != null && item.kind != "personal") lastRecord = null
+                            snapshot = data.snapshot(session)
+                        }
+                    },
+                )
             }
         }
     }

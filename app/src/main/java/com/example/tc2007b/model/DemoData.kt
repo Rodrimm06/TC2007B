@@ -21,6 +21,8 @@ data class Worker(
     val exit: String? = null,
     // Estado del personal
     val active: Boolean = true,
+    val shiftId: Int = 0,
+    val roomId: Int = 0,
 )
 
 // Registro de una entrada o una salida

@@ -40,7 +40,7 @@ import com.example.tc2007b.components.Field
 import com.example.tc2007b.components.PrimaryButton
 import com.example.tc2007b.components.SecondaryButton
 import com.example.tc2007b.model.User
-import com.example.tc2007b.model.getUser
+import androidx.compose.runtime.remember
 import com.example.tc2007b.model.role
 import com.example.tc2007b.ui.theme.Ink
 import com.example.tc2007b.ui.theme.Muted
@@ -50,10 +50,19 @@ import com.example.tc2007b.ui.theme.Teal
 
 // Pantalla para iniciar sesión o entrar a la demostración
 @Composable
-fun LoginMockup(onLogin: (User) -> Unit) {
+fun LoginMockup(
+    savedServer: String,
+    busy: Boolean,
+    loginError: String,
+    onSubmit: (String, String, String) -> Unit,
+    onDemo: (User) -> Unit,
+) {
     var name by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var error by rememberSaveable { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var server by rememberSaveable { mutableStateOf(savedServer) }
+    var configure by rememberSaveable { mutableStateOf(savedServer.isBlank()) }
+    var tried by rememberSaveable { mutableStateOf(loginError.isNotEmpty()) }
+    val error = tried && loginError.isNotEmpty()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(
             Modifier.fillMaxWidth()
@@ -96,11 +105,11 @@ fun LoginMockup(onLogin: (User) -> Unit) {
             // Campo para ingresar el usuario
             Column {
                 Field(
-                    "Usuario",
+                    "Correo electrónico",
                     name,
                     {
                         name = it
-                        error = false
+                        tried = false
                     },
                     Icons.Default.MailOutline,
                     error = error,
@@ -113,7 +122,7 @@ fun LoginMockup(onLogin: (User) -> Unit) {
                     password,
                     {
                         password = it
-                        error = false
+                        tried = false
                     },
                     password = true,
                     error = error,
@@ -137,24 +146,25 @@ fun LoginMockup(onLogin: (User) -> Unit) {
                 Spacer(Modifier.width(9.dp))
                 Text(
                     if (error)
-                        "Usuario o contraseña incorrectos. Verifica tus datos e inténtalo de nuevo."
+                        loginError
                     else "Tu cuenta reconoce tu perfil y la información que puedes consultar.",
                     color = if (error) Color(0xFFBB3D33) else Muted,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                 )
             }
+            if (configure) {
+                Field("Dirección HTTPS del servidor", server, { server = it; tried = false })
+            } else {
+                SecondaryButton("Cambiar servidor", { configure = true })
+            }
             PrimaryButton(
-                "Iniciar sesión",
+                if (busy) "Conectando…" else "Iniciar sesión",
                 {
-                    // Busca un usuario que coincida
-                    val found =
-                        getUser().firstOrNull {
-                            it.name.equals(name.trim(), ignoreCase = true) &&
-                                it.password == password
-                        }
-                    if (found == null) error = true else onLogin(found)
+                    tried = true
+                    onSubmit(server, name.trim(), password)
                 },
+                enabled = !busy && name.isNotBlank() && password.isNotEmpty() && server.isNotBlank(),
             )
             Spacer(Modifier.height(2.dp))
             Text(
@@ -169,7 +179,7 @@ fun LoginMockup(onLogin: (User) -> Unit) {
                     SecondaryButton(
                         "Coordinadora",
                         {
-                            onLogin(
+                            if (!busy) onDemo(
                                 User(100, "Mariana", "", "Estancia Arcoíris", 1, role.coordinacion)
                             )
                         },
@@ -179,7 +189,7 @@ fun LoginMockup(onLogin: (User) -> Unit) {
                 Box(Modifier.weight(1f)) {
                     SecondaryButton(
                         "Dirección",
-                        { onLogin(User(101, "Gabriela", "", "", 0, role.direccion)) },
+                        { if (!busy) onDemo(User(101, "Gabriela", "", "", 0, role.direccion)) },
                         Icons.Default.Apartment,
                     )
                 }

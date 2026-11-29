@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Avatar
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.data.Option
+import com.example.tc2007b.data.Shift
 import com.example.tc2007b.components.DetailRow
 import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.PrimaryButton
@@ -68,12 +70,18 @@ fun AttendanceMockup(
     residence: String,
     workers: List<Worker>,
     onBack: () -> Unit,
-    onRegister: (Worker, Boolean) -> Unit,
+    demo: Boolean = true,
+    busy: Boolean = false,
+    shifts: List<Shift> = emptyList(),
+    rooms: List<Option> = emptyList(),
+    onRegister: (Worker, Boolean, Shift?, Int) -> Unit,
 ) {
-    val people = workers.filter { it.residence == residence && it.active }
+    val people = workers.filter { it.residence == residence && it.active && (demo || it.id > 0) }
     var selectedId by rememberSaveable(residence) { mutableIntStateOf(-1) }
     val worker = people.firstOrNull { it.id == selectedId } ?: people.firstOrNull()
     var entry by rememberSaveable { mutableStateOf(true) }
+    var shiftId by rememberSaveable(worker?.id) { mutableIntStateOf(0) }
+    var roomId by rememberSaveable(worker?.id) { mutableIntStateOf(0) }
     LaunchedEffect(worker?.id) { entry = worker?.entry == null }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Registrar asistencia", "$residence · Coordinadora", back = onBack)
@@ -167,6 +175,23 @@ fun AttendanceMockup(
                             }
                         }
                     }
+                    val shift = shifts.firstOrNull { it.id == worker.shiftId } ?: shifts.firstOrNull { it.id == shiftId }
+                    val room = rooms.firstOrNull { it.id == worker.roomId } ?: rooms.firstOrNull { it.id == roomId }
+                    if (!demo && worker.entry == null) {
+                        if (shifts.none { it.id == worker.shiftId }) {
+                            Choice("Turno", shift?.name ?: "Seleccionar", shifts.map { it.name }) { value ->
+                                shiftId = shifts.first { it.name == value }.id
+                            }
+                        }
+                        if (rooms.none { it.id == worker.roomId }) {
+                            Choice("Sala", room?.name ?: "Seleccionar", rooms.map { it.name }) { value ->
+                                roomId = rooms.first { it.name == value }.id
+                            }
+                        }
+                        if (shifts.isEmpty() || rooms.isEmpty()) {
+                            Text("Conéctate para cargar los turnos y salas.", color = Muted, fontSize = 11.sp)
+                        }
+                    }
                     val allowed =
                         if (entry) worker.entry == null
                         else worker.entry != null && worker.exit == null
@@ -192,13 +217,13 @@ fun AttendanceMockup(
                     }
                     PrimaryButton(
                         "Registrar ${if (entry) "entrada" else "salida"} · $clock",
-                        { onRegister(worker, entry) },
+                        { onRegister(worker, entry, shift, room?.id ?: 0) },
                         if (entry) Icons.Default.Login else Icons.Default.Logout,
-                        enabled = allowed,
+                        enabled = allowed && !busy && (demo || (shift != null && room != null)),
                     )
                 }
             }
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
@@ -210,6 +235,8 @@ fun ConfirmationMockup(
     workers: List<Worker>,
     onAgain: () -> Unit,
     onHome: () -> Unit,
+    demo: Boolean = true,
+    queued: Boolean = false,
 ) {
     val worker = workers.firstOrNull { it.id == record?.workerId }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -233,7 +260,8 @@ fun ConfirmationMockup(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "La ${if (record?.isEntry == true) "entrada" else "salida"} de ${record?.name ?: ""} quedó registrada correctamente a las ${record?.time ?: ""}.",
+                if (queued) "Guardada en el dispositivo a las ${record?.time ?: ""}. Pendiente de enviar."
+                else "La ${if (record?.isEntry == true) "entrada" else "salida"} de ${record?.name ?: ""} quedó registrada correctamente a las ${record?.time ?: ""}.",
                 color = Muted,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
@@ -254,7 +282,8 @@ fun ConfirmationMockup(
                             color = Ink,
                             fontSize = 14.sp,
                         )
-                        Pill("✓ Confirmada", Green, Color(0xFF237452))
+                        if (queued) Pill("Pendiente de enviar", Amber, Color(0xFF966000))
+                        else Pill("✓ Confirmada", Green, Color(0xFF237452))
                     }
                     Text(worker.type, color = Muted, fontSize = 10.sp)
                     DetailRow("Estancia", worker.residence)
@@ -291,7 +320,7 @@ fun ConfirmationMockup(
                 }
             PrimaryButton("Registrar otra asistencia", onAgain, Icons.Default.Add)
             SecondaryButton("Volver al inicio", onHome)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Avatar
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.data.positions
 import com.example.tc2007b.components.Field
 import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.PrimaryButton
@@ -66,6 +67,7 @@ fun StaffMockup(
     workers: List<Worker>,
     onAdd: () -> Unit,
     onPerson: (Worker) -> Unit,
+    demo: Boolean = true,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var active by rememberSaveable { mutableStateOf(true) }
@@ -154,7 +156,7 @@ fun StaffMockup(
                 }
                 HorizontalDivider(color = Line)
             }
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
@@ -164,6 +166,8 @@ fun StaffMockup(
 fun AddWorkerMockup(
     residence: String,
     onBack: () -> Unit,
+    demo: Boolean = true,
+    busy: Boolean = false,
     onSave: (String, String, String, String, String, String) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
@@ -177,17 +181,19 @@ fun AddWorkerMockup(
         ScreenHeader("Agregar personal", "Coordinadora · $residence", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                "Completa los datos y el horario habitual. Todos los campos son obligatorios.",
+                if (demo) "Completa los datos y el horario habitual." else "Registra el nombre y el puesto de la persona en tu estancia.",
                 color = Muted,
                 fontSize = 11.sp,
             )
             Column { Field("Nombre completo", name, { name = it }) }
-            Column { Field("Correo electrónico", email, { email = it }, Icons.Default.MailOutline) }
-            Column { Field("Teléfono", phone, { phone = it }, Icons.Default.Phone) }
+            if (demo) {
+                Field("Correo electrónico", email, { email = it }, Icons.Default.MailOutline)
+                Field("Teléfono", phone, { phone = it }, Icons.Default.Phone)
+            }
             Choice(
                 "Puesto",
                 type,
-                listOf(
+                if (!demo) positions.values.toList() else listOf(
                     "Auxiliar educativa",
                     "Educadora",
                     "Cocinera",
@@ -199,16 +205,18 @@ fun AddWorkerMockup(
             ) {
                 type = it
             }
-            Text("Horario asignado", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Field("Entrada", start, { start = it }, Icons.Default.Schedule)
+            if (demo) {
+                Text("Horario asignado", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Field("Entrada", start, { start = it }, Icons.Default.Schedule)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Field("Salida", end, { end = it }, Icons.Default.Schedule)
+                    }
                 }
-                Column(Modifier.weight(1f)) {
-                    Field("Salida", end, { end = it }, Icons.Default.Schedule)
-                }
+                Text("Formato de 24 horas · Lunes a viernes", color = Muted, fontSize = 10.sp)
             }
-            Text("Formato de 24 horas · Lunes a viernes", color = Muted, fontSize = 10.sp)
             Text("Estancia asignada", color = Muted, fontSize = 10.sp)
             Row(
                 Modifier.fillMaxWidth()
@@ -229,29 +237,30 @@ fun AddWorkerMockup(
                     val validTime = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
                     error =
                         when {
-                            name.isBlank() || email.isBlank() || phone.isBlank() ->
+                            name.isBlank() || name.length > 255 || (demo && (email.isBlank() || phone.isBlank())) ->
                                 "Completa todos los campos."
-                            !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
+                            demo && !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
                                 "Ingresa un correo electrónico válido."
-                            !validTime.matches(start) || !validTime.matches(end) ->
+                            demo && (!validTime.matches(start) || !validTime.matches(end)) ->
                                 "Escribe el horario en formato HH:mm."
-                            start >= end -> "La salida debe ser posterior a la entrada."
+                            demo && start >= end -> "La salida debe ser posterior a la entrada."
                             else -> ""
                         }
                     if (error.isEmpty())
                         onSave(name.trim(), email.trim(), phone.trim(), type, start, end)
                 },
                 Icons.Default.Check,
+                enabled = !busy,
             )
             SecondaryButton("Cancelar", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
 
 // Datos de una persona del personal
 @Composable
-fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
+fun WorkerDetail(worker: Worker?, onBack: () -> Unit, demo: Boolean = true) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Detalle del personal", worker?.residence ?: "Personal", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -266,7 +275,7 @@ fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
                 if (worker.phone.isNotEmpty()) Text("Teléfono: ${worker.phone}", color = Ink)
             }
             SecondaryButton("Volver", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
