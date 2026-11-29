@@ -142,7 +142,7 @@ fun StaffMockup(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(worker.type, color = Muted, fontSize = 10.sp)
-                        Text("${worker.start}–${worker.end}", color = Muted, fontSize = 10.sp)
+                        Text(worker.schedule, color = Muted, fontSize = 10.sp)
                     }
                     Pill(
                         if (worker.active) "Activo" else "Inactivo",
@@ -217,7 +217,7 @@ fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
             else {
                 Text(worker.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text(worker.type, color = Muted)
-                Text("Horario de hoy: ${worker.start}–${worker.end}", color = Ink)
+                Text("Horario de hoy: ${worker.schedule}", color = Ink)
                 if (worker.room != null) Text("Sala: ${worker.room}", color = Ink)
                 Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
                 Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)

@@ -25,7 +25,13 @@ data class Worker(
     val room: String? = null,
     val attendanceId: Int? = null,
     val late: Boolean = false,
-)
+    // Tiene registros guardados en el teléfono que faltan por enviar (RF-08)
+    val pending: Boolean = false,
+) {
+    // Horario para mostrar ("Sin horario hoy" si no tiene uno asignado)
+    val schedule: String
+        get() = if (start == "--:--") "Sin horario hoy" else "$start–$end"
+}
 
 // Registro de una entrada o una salida
 data class AttendanceRecord(

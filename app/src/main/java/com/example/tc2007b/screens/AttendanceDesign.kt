@@ -137,13 +137,14 @@ fun AttendanceMockup(
                                 )
                             }
                         }
-                        DetailRow("Horario de hoy", "${worker.start}–${worker.end}")
+                        DetailRow("Horario de hoy", worker.schedule)
                         if (worker.room != null) DetailRow("Sala", worker.room)
                         DetailRow("Entrada registrada", worker.entry ?: "Pendiente")
                         DetailRow("Salida registrada", worker.exit ?: "Pendiente")
                         Pill(
                             when {
                                 absent -> "Falta registrada hoy"
+                            worker.pending -> "Pendiente de sincronizar"
                             worker.exit != null -> "Jornada completa"
                                 worker.entry != null -> "Entrada registrada · Salida pendiente"
                                 else -> "Entrada pendiente"
@@ -205,7 +206,7 @@ fun AttendanceMockup(
                     val allowed =
                         !loading &&
                             if (entry) worker.entry == null && !absent && shift != null && roomId > 0
-                            else worker.entry != null && worker.exit == null && worker.attendanceId != null
+                            else worker.entry != null && worker.exit == null && (worker.attendanceId != null || worker.pending)
                     Column(
                         Modifier.fillMaxWidth().background(PaleBlue, Shape).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -272,7 +273,10 @@ fun ConfirmationMockup(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "La ${if (record?.isEntry == true) "entrada" else "salida"} de ${record?.name ?: ""} quedó registrada correctamente a las ${record?.time ?: ""}.",
+                if (worker?.pending == true)
+                    "No hay internet. La ${if (record?.isEntry == true) "entrada" else "salida"} de ${record?.name ?: ""} (${record?.time ?: ""}) se guardó en este teléfono y se enviará sola al volver la conexión."
+                else
+                    "La ${if (record?.isEntry == true) "entrada" else "salida"} de ${record?.name ?: ""} quedó registrada correctamente a las ${record?.time ?: ""}.",
                 color = Muted,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
@@ -293,12 +297,13 @@ fun ConfirmationMockup(
                             color = Ink,
                             fontSize = 14.sp,
                         )
-                        Pill("✓ Confirmada", Green, Color(0xFF237452))
+                        if (worker.pending) Pill("⟳ Pendiente de sincronizar", Amber, Color(0xFF966000))
+                    else Pill("✓ Confirmada", Green, Color(0xFF237452))
                     }
                     Text(worker.type, color = Muted, fontSize = 10.sp)
                     DetailRow("Estancia", worker.residence)
                     DetailRow("Fecha", today)
-                    DetailRow("Horario asignado", "${worker.start}–${worker.end}")
+                    DetailRow("Horario asignado", worker.schedule)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(
                             Modifier.weight(1f)

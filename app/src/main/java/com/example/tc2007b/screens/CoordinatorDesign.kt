@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +34,8 @@ import com.example.tc2007b.components.ScreenHeader
 import com.example.tc2007b.components.SecondaryButton
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.Worker
+import com.example.tc2007b.ui.theme.Amber
+import com.example.tc2007b.components.Pill
 import com.example.tc2007b.ui.theme.Ink
 import com.example.tc2007b.ui.theme.Muted
 import com.example.tc2007b.ui.theme.Teal
@@ -45,6 +48,7 @@ fun CoordinatorMockup(
     residence: String,
     workers: List<Worker>,
     records: List<AttendanceRecord>,
+    pendingCount: Int,
     onAttendance: () -> Unit,
     onStaff: () -> Unit,
     onLogout: () -> Unit,
@@ -58,6 +62,13 @@ fun CoordinatorMockup(
                 Spacer(Modifier.width(8.dp))
                 Text(today, color = Muted, fontSize = 11.sp)
             }
+            // RF-08: aviso de registros guardados sin conexión
+            if (pendingCount > 0)
+                Pill(
+                    "⟳ $pendingCount registro(s) pendiente(s) de sincronizar · se enviarán al volver la conexión",
+                    Amber,
+                    Color(0xFF966000),
+                )
             PercentCard(people, "Asistencia de hoy")
             PrimaryButton("Registrar asistencia", onAttendance, Icons.Default.EventAvailable)
             SecondaryButton("Ver personal", onStaff, Icons.Default.PeopleOutline)

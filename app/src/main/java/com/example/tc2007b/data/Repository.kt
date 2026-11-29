@@ -112,33 +112,115 @@ object Repository {
         ApiClient.post("/personal", body)
     }
 
-    // RF-03: entrada. Si la persona no tiene horario hoy se le asigna el turno y la sala elegidos
-    suspend fun registerEntry(worker: Worker, shift: Option, roomId: Int, hora: String) {
-        val fecha = hoy()
-        if (worker.shiftId == null || worker.roomId == null) {
-            val horario =
+    // RF-03: arma el registro de entrada. Si la persona no tiene horario hoy se le asignará el
+    // turno y la sala elegidos
+    fun entryRecord(worker: Worker, shift: Option, roomId: Int, hora: String) =
+        PendingRecord(
+            key = java.util.UUID.randomUUID().toString(),
+            estanciaId = worker.residenceId,
+            isEntry = true,
+            workerId = worker.id,
+            workerName = worker.name,
+            shiftId = shift.id,
+            roomId = roomId,
+            fecha = hoy(),
+            hora = hora,
+            needsSchedule = worker.shiftId == null || worker.roomId == null,
+            late = shift.start.isNotEmpty() && hora > shift.start,
+        )
+
+    // RF-03: arma el registro de salida de una persona que ya tiene entrada
+    fun exitRecord(worker: Worker, hora: String) =
+        PendingRecord(
+            key = java.util.UUID.randomUUID().toString(),
+            estanciaId = worker.residenceId,
+            isEntry = false,
+            workerId = worker.id,
+            workerName = worker.name,
+            shiftId = worker.shiftId ?: 0,
+            roomId = worker.roomId ?: 0,
+            fecha = hoy(),
+            hora = hora,
+            attendanceId = worker.attendanceId,
+        )
+
+    // Envía un registro a la API. Un 409 (ya existe) cuenta como enviado: así un reintento al
+    // recuperar la conexión nunca duplica la asistencia (RF-08)
+    suspend fun send(r: PendingRecord) {
+        if (r.isEntry) {
+            if (r.needsSchedule) {
+                val horario =
+                    JSONObject()
+                        .put("id_personal", r.workerId)
+                        .put("id_turno", r.shiftId)
+                        .put("id_sala", r.roomId)
+                        .put("fecha", r.fecha)
+                ignoreConflict { ApiClient.post("/horarios", horario) }
+            }
+            val body =
                 JSONObject()
-                    .put("id_personal", worker.id)
-                    .put("id_turno", shift.id)
-                    .put("id_sala", roomId)
-                    .put("fecha", fecha)
-            ApiClient.post("/horarios", horario)
+                    .put("id_personal", r.workerId)
+                    .put("id_turno", r.shiftId)
+                    .put("id_sala", r.roomId)
+                    .put("fecha", r.fecha)
+                    .put("hora_entrada", r.hora)
+                    .put("estatus", if (r.late) "RETARDO" else "PRESENTE")
+            ignoreConflict { ApiClient.post("/asistencia", body) }
+        } else {
+            // Si la entrada también se capturó sin internet, el id se busca al sincronizar
+            val id = r.attendanceId ?: findAttendance(r)
+            ignoreConflict {
+                ApiClient.put("/asistencia/$id/salida", JSONObject().put("hora_salida", r.hora))
+            }
         }
-        val retardo = shift.start.isNotEmpty() && hora > shift.start
-        val body =
-            JSONObject()
-                .put("id_personal", worker.id)
-                .put("id_turno", shift.id)
-                .put("id_sala", roomId)
-                .put("fecha", fecha)
-                .put("hora_entrada", hora)
-                .put("estatus", if (retardo) "RETARDO" else "PRESENTE")
-        ApiClient.post("/asistencia", body)
     }
 
-    // RF-03: salida de un registro que ya tiene entrada
-    suspend fun registerExit(attendanceId: Int, hora: String) {
-        ApiClient.put("/asistencia/$attendanceId/salida", JSONObject().put("hora_salida", hora))
+    // Envía en orden los pendientes de la estancia. Se detiene si vuelve a fallar la red.
+    // Regresa los mensajes de los registros que la API rechazó (y que ya no se reintentan)
+    suspend fun sync(estanciaId: Int): List<String> {
+        val rechazados = mutableListOf<String>()
+        for (r in PendingQueue.forResidence(estanciaId)) {
+            try {
+                send(r)
+                PendingQueue.remove(r.key)
+            } catch (e: ApiException) {
+                if (e.code == 401) throw e
+                PendingQueue.remove(r.key)
+                rechazados.add("${r.workerName}: ${e.message}")
+            }
+        }
+        return rechazados
+    }
+
+    private suspend fun findAttendance(r: PendingRecord): Int {
+        val lista = objetos(ApiClient.getArray("/asistencia/estancia/${r.estanciaId}?fecha=${r.fecha}"))
+        val a =
+            lista.firstOrNull { it.getInt("id_personal") == r.workerId && it.getInt("id_turno") == r.shiftId }
+                ?: lista.firstOrNull { it.getInt("id_personal") == r.workerId }
+                ?: throw ApiException(404, "No se encontró su entrada")
+        return a.getInt("id")
+    }
+
+    private suspend fun ignoreConflict(call: suspend () -> Unit) {
+        try {
+            call()
+        } catch (e: ApiException) {
+            if (e.code != 409) throw e
+        }
+    }
+
+    // Aplica a la lista los registros que siguen pendientes, para que la pantalla los muestre
+    fun withPending(workers: List<Worker>, estanciaId: Int): List<Worker> {
+        val pendientes = PendingQueue.forResidence(estanciaId).filter { it.fecha == hoy() }
+        return workers.map { w ->
+            val propios = pendientes.filter { it.workerId == w.id }
+            if (propios.isEmpty()) w
+            else
+                propios.fold(w.copy(pending = true)) { acc, r ->
+                    if (r.isEntry) acc.copy(entry = acc.entry ?: r.hora, late = r.late, shiftId = r.shiftId, roomId = r.roomId)
+                    else acc.copy(exit = r.hora)
+                }
+        }
     }
 
     // Tipos de personal de RF-02: como los guarda la API y como se muestran

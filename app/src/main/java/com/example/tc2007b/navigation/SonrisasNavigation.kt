@@ -2,7 +2,15 @@ package com.example.tc2007b.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -25,6 +33,7 @@ import com.example.tc2007b.components.BottomMenu
 import com.example.tc2007b.data.ApiClient
 import com.example.tc2007b.data.ApiException
 import com.example.tc2007b.data.Option
+import com.example.tc2007b.data.PendingQueue
 import com.example.tc2007b.data.Repository
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.User
@@ -72,6 +81,9 @@ fun recordsFrom(workers: List<Worker>): List<AttendanceRecord> =
 fun SonrisasApp() {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    remember { PendingQueue.init(context.applicationContext) }
+    var confirmLogout by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val workers = remember { mutableStateListOf<Worker>() }
     val shifts = remember { mutableStateListOf<Option>() }
@@ -92,7 +104,8 @@ fun SonrisasApp() {
         nav.navigate(ScreenNames.Login.route) { popUpTo(nav.graph.id) { inclusive = true } }
     }
     // Al cerrar sesión se borran el token y los datos de la estancia (dispositivo compartido)
-    val logOut = {
+    val doLogOut = {
+        confirmLogout = false
         Repository.logout()
         user = null
         workers.clear()
@@ -100,14 +113,38 @@ fun SonrisasApp() {
         rooms.clear()
         toLogin()
     }
+    // Si hay registros sin enviar se avisa antes de cerrar sesión (no se borran: se envían cuando
+    // una coordinadora de la misma estancia vuelva a entrar con internet)
+    val logOut = {
+        val u = user
+        if (u != null && PendingQueue.forResidence(u.residence_id).isNotEmpty()) confirmLogout = true
+        else doLogOut()
+    }
 
     // Vuelve a pedir a la API los datos que ve el usuario
     suspend fun refresh() {
         val u = user ?: return
         if (u.role == role.coordinacion) {
-            val data = Repository.residence(u.residence_id, u.residence)
+            val data =
+                try {
+                    // Primero se envían los pendientes (RF-08) y luego se pide la lista actualizada
+                    val rechazados = Repository.sync(u.residence_id)
+                    if (rechazados.isNotEmpty())
+                        scope.launch {
+                            snackbar.showSnackbar("No se pudo enviar: " + rechazados.joinToString("; "))
+                        }
+                    Repository.residence(u.residence_id, u.residence)
+                } catch (e: Exception) {
+                    // Sin internet se sigue trabajando con la última lista y los pendientes encima
+                    if (ApiClient.esSinConexion(e) && workers.isNotEmpty()) {
+                        val local = Repository.withPending(workers.toList(), u.residence_id)
+                        workers.clear()
+                        workers.addAll(local)
+                    }
+                    throw e
+                }
             workers.clear()
-            workers.addAll(data.workers)
+            workers.addAll(Repository.withPending(data.workers, u.residence_id))
             shifts.clear()
             shifts.addAll(data.shifts)
             rooms.clear()
@@ -137,6 +174,44 @@ fun SonrisasApp() {
                 loading = false
             }
         }
+    }
+
+    // Al volver la conexión se envían solos los registros pendientes (RF-08)
+    DisposableEffect(Unit) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch {
+                        val u = user
+                        if (u != null && u.role == role.coordinacion &&
+                            PendingQueue.forResidence(u.residence_id).isNotEmpty()
+                        ) {
+                            val antes = PendingQueue.forResidence(u.residence_id).size
+                            run { refresh() }
+                            snackbar.showSnackbar("Conexión recuperada: enviando $antes registro(s) pendiente(s).")
+                        }
+                    }
+                }
+            }
+        cm.registerDefaultNetworkCallback(callback)
+        onDispose { cm.unregisterNetworkCallback(callback) }
+    }
+
+    if (confirmLogout) {
+        val n = user?.let { PendingQueue.forResidence(it.residence_id).size } ?: 0
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Hay registros sin enviar") },
+            text = {
+                Text(
+                    "$n registro(s) de asistencia siguen guardados en este teléfono porque no hay internet. " +
+                        "Si cierras sesión no se pierden: se enviarán cuando alguien de esta estancia vuelva a entrar con conexión."
+                )
+            },
+            confirmButton = { TextButton({ doLogOut() }) { Text("Cerrar sesión") } },
+            dismissButton = { TextButton({ confirmLogout = false }) { Text("Seguir aquí") } },
+        )
     }
 
     val barRoutes =
@@ -228,6 +303,7 @@ fun SonrisasApp() {
                         ownResidence,
                         workers,
                         recordsFrom(workers),
+                        PendingQueue.items.count { it.estanciaId == current.residence_id },
                         onAttendance = { nav.navigate(ScreenNames.Attendance.route) },
                         onStaff = { nav.navigate(ScreenNames.Staff.route) },
                         onLogout = logOut,
@@ -290,12 +366,25 @@ fun SonrisasApp() {
                     ) { worker, isEntry, shift, roomId ->
                         run {
                             val time = Repository.ahora()
-                            if (isEntry) {
-                                Repository.registerEntry(worker, shift!!, roomId!!, time)
-                            } else {
-                                Repository.registerExit(worker.attendanceId!!, time)
+                            val record =
+                                if (isEntry) Repository.entryRecord(worker, shift!!, roomId!!, time)
+                                else Repository.exitRecord(worker, time)
+                            try {
+                                Repository.send(record)
+                                refresh()
+                            } catch (e: Exception) {
+                                if (!ApiClient.esSinConexion(e)) throw e
+                                // Sin internet: se guarda en el teléfono y se envía al reconectar
+                                PendingQueue.add(record)
+                                val local = Repository.withPending(workers.toList(), current.residence_id)
+                                workers.clear()
+                                workers.addAll(local)
+                                scope.launch {
+                                    snackbar.showSnackbar(
+                                        "Sin internet: el registro se guardó en el teléfono y se enviará solo."
+                                    )
+                                }
                             }
-                            refresh()
                             lastRecord =
                                 AttendanceRecord(
                                     worker.id,
