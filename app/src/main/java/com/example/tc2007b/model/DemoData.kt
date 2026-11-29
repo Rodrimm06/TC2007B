@@ -10,9 +10,6 @@ data class Worker(
     val type: String,
     // Estancia
     val residence: String,
-    // Datos de contacto
-    val email: String = "",
-    val phone: String = "",
     // Horario de turno
     val start: String = "08:00",
     val end: String = "16:00",

@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: "fastapi_app"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["web:8000"]
+        labels:
+          tier: "application"
+
+  - job_name: "postgres_db"
+    static_configs:
+      - targets: ["pgexporter:9187"]
+        labels:
+          tier: "database"

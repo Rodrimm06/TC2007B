@@ -1,0 +1,246 @@
+BASE=http://localhost:8000
+PASS_DIR='k/Wopk1+hGcZL9gIgPcu4tW4'
+PASS_ARC='u2SiO0/5+VPJBDuC/65mA2Fp'
+PASS_GIR='sJoAAxh2QzkQqOXceUHUvPdn'
+PASS_PAS='2mKXZoWDUfL+6CR7hJ6Ys+Au'
+
+set -a; source .env; set +a
+HOY=$(docker exec estancias-db psql -U "$USER_NAME" -d "$DB_NAME" -tA -c "SELECT MAX(fecha) FROM horario")
+AYER=$(date -d "$HOY -1 day" +%F)
+W='\nHTTP %{http_code}\n'
+J='Content-Type: application/json'
+echo "HOY=$HOY AYER=$AYER"
+
+TOKEN_DIR=$(curl -s $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"$PASS_DIR\"}" | jq -r .access_token)
+TOKEN_ARC=$(curl -s $BASE/login -H "$J" -d "{\"correo\":\"coordinadora.arcoiris@sonrisas.example\",\"password\":\"$PASS_ARC\"}" | jq -r .access_token)
+TOKEN_GIR=$(curl -s $BASE/login -H "$J" -d "{\"correo\":\"coordinadora.girasoles@sonrisas.example\",\"password\":\"$PASS_GIR\"}" | jq -r .access_token)
+TOKEN_PAS=$(curl -s $BASE/login -H "$J" -d "{\"correo\":\"coordinadora.pasos@sonrisas.example\",\"password\":\"$PASS_PAS\"}" | jq -r .access_token)
+A_DIR="Authorization: Bearer $TOKEN_DIR"; A_ARC="Authorization: Bearer $TOKEN_ARC"
+A_GIR="Authorization: Bearer $TOKEN_GIR"; A_PAS="Authorization: Bearer $TOKEN_PAS"
+echo "tokens: ${#TOKEN_DIR} ${#TOKEN_ARC} ${#TOKEN_GIR} ${#TOKEN_PAS}"
+
+b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+jwt() { h=$(printf '{"alg":"HS256","typ":"JWT"}' | b64); p=$(printf '%s' "$1" | b64); s=$(printf '%s' "$h.$p" | openssl dgst -sha256 -hmac "$2" -binary | b64); echo "$h.$p.$s"; }
+payload() { echo "$1" | cut -d. -f2 | tr '_-' '/+' | awk '{while(length($0)%4)$0=$0"=";print}' | base64 -d; }
+
+ID_ARC=$(payload $TOKEN_ARC | jq -r .sub); EST_ARC=$(payload $TOKEN_ARC | jq -r .estancia_id)
+IAT=$(payload $TOKEN_ARC | jq -r .iat); EXP_T=$(payload $TOKEN_ARC | jq -r .exp)
+pid() { curl -s $BASE/personal -H "$A_DIR" | jq -r ".[] | select(.nombre==\"$1\") | .id"; }
+P_LUCIA=$(pid "Lucía Herrera"); P_SOFIA=$(pid "Sofía Ramírez"); P_ELENA=$(pid "Elena Torres")
+P_MARTA=$(pid "Marta Soto"); P_PILAR=$(pid "Pilar Vega"); P_TERESA=$(pid "Teresa Ortiz")
+P_PAOLA=$(pid "Paola Luna"); P_IRENE=$(pid "Irene Campos")
+sala_id() { curl -s $BASE/sala/$1 -H "$A_DIR" | jq -r ".[] | select(.nombre==\"$2\") | .id"; }
+S_LACT=$(sala_id 1 Lactantes); S_EXPL=$(sala_id 2 Exploradores); S_CAMI=$(sala_id 3 Caminadores)
+T_MAT=$(curl -s $BASE/turnos -H "$A_DIR" | jq -r '.[] | select(.nombre=="Matutino") | .id')
+asis_id() { curl -s -G $BASE/asistencia/estancia/$1 --data-urlencode "fecha=$HOY" -H "$A_DIR" | jq -r ".[] | select(.persona==\"$2\") | .id"; }
+AS_LUCIA=$(asis_id 1 "Lucía Herrera"); AS_SOFIA=$(asis_id 1 "Sofía Ramírez"); AS_ELENA=$(asis_id 1 "Elena Torres")
+AS_MARTA=$(asis_id 2 "Marta Soto")
+echo "ARC user=$ID_ARC estancia=$EST_ARC | personal: $P_LUCIA $P_SOFIA $P_ELENA $P_MARTA $P_PILAR $P_TERESA $P_PAOLA $P_IRENE"
+echo "salas: $S_LACT $S_EXPL $S_CAMI | turno: $T_MAT | asistencias hoy: $AS_LUCIA $AS_SOFIA $AS_ELENA $AS_MARTA"
+
+sleep 61
+
+curl -si $BASE/ | grep -i -E "^(HTTP|strict-transport|x-content|x-frame|referrer|content-security)"
+curl -si $BASE/estancias | grep -i -E "^(HTTP|strict-transport|x-content|x-frame|referrer|content-security)"
+curl -si $BASE/no-existe | grep -i -E "^(HTTP|strict-transport|x-content|x-frame|referrer|content-security)"
+curl -si $BASE/personal/abc -H "$A_DIR" | grep -i -E "^(HTTP|strict-transport|x-content|x-frame|referrer|content-security)"
+
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"coordinadora.arcoiris@sonrisas.example\",\"password\":\"$PASS_ARC\"}" | cut -c1-120
+curl -s -w "$W" $BASE/login -H "$J" -d '{"correo":"coordinadora.arcoiris@sonrisas.example","password":"incorrecta123"}'
+curl -s -w "$W" $BASE/login -H "$J" -d '{"correo":"nadie@sonrisas.example","password":"incorrecta123"}'
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"$(printf 'a%.0s' $(seq 1 80))\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d '{}'
+curl -s -w "$W" $BASE/login -H "$J" -d '{"correo":'
+curl -s -w "$W" $BASE/login -H "$J" -d '{"correo":"direccion@sonrisas.example","password":"abc\u0000def"}'
+
+sleep 61
+
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"'or'1'='1'--@a.co\",\"password\":\"x\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"admin'--@a.co\",\"password\":\"x\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"x';DROP TABLE usuario;--@a.co\",\"password\":\"x\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"' OR '1'='1\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"x' OR '1'='1'--\"}"
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"' OR 1=1--\",\"password\":\"x\"}"
+curl -s $BASE/estancias -H "$A_DIR" | jq length
+
+curl -s -w "$W" "$BASE/personal/1%20OR%201=1" -H "$A_DIR"
+curl -s -w "$W" "$BASE/personal/1;SELECT%20pg_sleep(5)" -H "$A_DIR"
+curl -s -w "$W" "$BASE/personal/estancia/1%27%20OR%20%271%27=%271" -H "$A_DIR"
+curl -s -w "$W" -G "$BASE/asistencia/estancia/1" --data-urlencode "fecha=$HOY' OR '1'='1" -H "$A_DIR"
+curl -s -w "$W" -G "$BASE/asistencia/estancia/1" --data-urlencode "fecha=$HOY' UNION SELECT NULL,NULL--" -H "$A_DIR"
+curl -s -w "$W" -G "$BASE/cobertura" --data-urlencode "fecha=$HOY; DROP TABLE asistencia;--" -H "$A_DIR"
+
+ID_SQL1=$(curl -s $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"Robert'); DROP TABLE personal;--\",\"tipo\":\"ASISTENTE\"}" | tee /dev/stderr | jq -r .id)
+ID_SQL2=$(curl -s -w "\ntiempo: %{time_total}s\n" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"x' || pg_sleep(5) || '\",\"tipo\":\"COCINA\"}" | tee /dev/stderr | head -1 | jq -r .id)
+curl -s $BASE/personal/estancia/$EST_ARC -H "$A_ARC" | jq -r '.[].nombre'
+curl -s -o /dev/null -w "%{http_code}\n" -X PUT $BASE/personal/$ID_SQL1/baja -H "$A_ARC"
+curl -s -o /dev/null -w "%{http_code}\n" -X PUT $BASE/personal/$ID_SQL2/baja -H "$A_ARC"
+
+sleep 61
+
+NOW=$(date +%s)
+
+curl -s -w "$W" $BASE/personal/estancia/$EST_ARC -H "$A_ARC" | tail -2
+curl -s -w "$W" $BASE/estancias
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer "
+curl -s -w "$W" $BASE/estancias -H "Authorization: Basic dXNlcjpwYXNz"
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer abc.def.ghi"
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer ${TOKEN_ARC}x"
+
+TOKEN_EXP=$(jwt "{\"sub\":\"$ID_ARC\",\"rol\":\"COORDINADORA\",\"estancia_id\":$EST_ARC,\"iat\":$((NOW-7200)),\"exp\":$((NOW-3600))}" "$JWT_SECRET")
+curl -s -w "$W" $BASE/personal/estancia/$EST_ARC -H "Authorization: Bearer $TOKEN_EXP"
+
+H=$(echo $TOKEN_ARC | cut -d. -f1); S=$(echo $TOKEN_ARC | cut -d. -f3)
+P=$(printf '{"sub":"%s","rol":"DIRECCION","estancia_id":null,"iat":%s,"exp":%s}' "$ID_ARC" "$IAT" "$EXP_T" | b64)
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $H.$P.$S"
+
+P=$(printf '{"sub":"%s","rol":"COORDINADORA","estancia_id":2,"iat":%s,"exp":%s}' "$ID_ARC" "$IAT" "$EXP_T" | b64)
+curl -s -w "$W" $BASE/personal/estancia/2 -H "Authorization: Bearer $H.$P.$S"
+
+HN=$(printf '{"alg":"none","typ":"JWT"}' | b64)
+PN=$(printf '{"sub":"1","rol":"DIRECCION","estancia_id":null,"iat":%s,"exp":%s}' "$NOW" "$((NOW+3600))" | b64)
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $HN.$PN."
+
+TOKEN_FALSO=$(jwt "{\"sub\":\"1\",\"rol\":\"DIRECCION\",\"estancia_id\":null,\"iat\":$NOW,\"exp\":$((NOW+3600))}" "secreto-equivocado")
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $TOKEN_FALSO"
+
+TOKEN_ROL=$(jwt "{\"sub\":\"$ID_ARC\",\"rol\":\"DIRECCION\",\"estancia_id\":null,\"iat\":$NOW,\"exp\":$((NOW+3600))}" "$JWT_SECRET")
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $TOKEN_ROL"
+
+TOKEN_NOUSER=$(jwt "{\"sub\":\"999999\",\"rol\":\"DIRECCION\",\"estancia_id\":null,\"iat\":$NOW,\"exp\":$((NOW+3600))}" "$JWT_SECRET")
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $TOKEN_NOUSER"
+
+TOKEN_SINEXP=$(jwt "{\"sub\":\"$ID_ARC\",\"rol\":\"COORDINADORA\",\"estancia_id\":$EST_ARC,\"iat\":$NOW}" "$JWT_SECRET")
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $TOKEN_SINEXP"
+TOKEN_SUBX=$(jwt "{\"sub\":\"abc\",\"rol\":\"COORDINADORA\",\"estancia_id\":$EST_ARC,\"iat\":$NOW,\"exp\":$((NOW+3600))}" "$JWT_SECRET")
+curl -s -w "$W" $BASE/estancias -H "Authorization: Bearer $TOKEN_SUBX"
+
+curl -s -w "$W" $BASE/estancias/2 -H "$A_ARC"
+curl -s -w "$W" $BASE/personal/estancia/2 -H "$A_ARC"
+curl -s -w "$W" $BASE/personal/$P_MARTA -H "$A_ARC"
+curl -s -w "$W" $BASE/sala/2 -H "$A_ARC"
+curl -s -w "$W" -G $BASE/horarios/estancia/2 --data-urlencode "fecha=$HOY" -H "$A_ARC"
+curl -s -w "$W" -G $BASE/asistencia/estancia/2 --data-urlencode "fecha=$HOY" -H "$A_ARC"
+curl -s -w "$W" $BASE/incidencias/estancia/2 -H "$A_ARC"
+curl -s -w "$W" -G $BASE/cobertura/estancia/2 --data-urlencode "fecha=$HOY" -H "$A_ARC"
+
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d '{"estancia_id":2,"nombre":"Intrusa","tipo":"COCINA"}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_MARTA -H "$J" -H "$A_ARC" -d '{"nombre":"Hackeada"}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_MARTA/baja -H "$A_ARC"
+curl -s -w "$W" $BASE/horarios -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_MARTA,\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\"}"
+curl -s -w "$W" $BASE/asistencia -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_MARTA,\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\",\"estatus\":\"PRESENTE\"}"
+curl -s -w "$W" $BASE/asistencia -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_LUCIA,\"id_turno\":$T_MAT,\"id_sala\":$S_EXPL,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\",\"estatus\":\"PRESENTE\"}"
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_MARTA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"16:00:00"}'
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[$P_LUCIA,$P_MARTA],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[$P_LUCIA],\"id_turno\":$T_MAT,\"id_sala\":$S_EXPL,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -w "$W" $BASE/incidencias -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_MARTA,\"tipo\":\"FALTA\",\"motivo\":\"prueba\",\"fecha\":\"$HOY\"}"
+
+curl -s -w "$W" $BASE/estancias -H "$A_ARC"
+curl -s -w "$W" $BASE/personal -H "$A_ARC"
+curl -s -w "$W" $BASE/horarios -H "$A_ARC"
+curl -s -w "$W" $BASE/asistencia -H "$A_ARC"
+curl -s -w "$W" $BASE/incidencias -H "$A_ARC"
+curl -s -w "$W" $BASE/cobertura -H "$A_ARC"
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_ARC" -d '{"nombre":"Admin Falso","correo":"falso@sonrisas.example","password":"ContrasenaLarga123","rol":"DIRECCION"}'
+curl -s -w "$W" $BASE/estancias -H "$J" -H "$A_ARC" -d '{"nombre":"Falsa","ubicacion":"Nowhere"}'
+curl -s -w "$W" $BASE/sala -H "$J" -H "$A_ARC" -d '{"estancia_id":1,"nombre":"Falsa","personal_minimo":1}'
+curl -s -w "$W" $BASE/turnos -H "$J" -H "$A_ARC" -d '{"t_inicio":"01:00","t_final":"02:00","nombre":"Falso"}'
+
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_DIR" -d '{"estancia_id":1,"nombre":"Otra","tipo":"COCINA"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_LUCIA/salida -H "$J" -H "$A_DIR" -d '{"hora_salida":"16:00:00"}'
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_DIR" -d "{\"ids_personal\":[$P_LUCIA],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -w "$W" -X PUT $BASE/personal/$P_LUCIA/baja -H "$A_DIR"
+
+curl -s $BASE/personal/$P_MARTA -H "$A_GIR" | jq -r '.nombre,.estatus'
+curl -s -o /dev/null -w "%{http_code}\n" $BASE/personal/estancia/$EST_ARC -H "$A_ARC"
+
+LARGO=$(printf 'A%.0s' $(seq 1 300)); IDS101=$(seq -s, 1 101)
+
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"$LARGO\",\"tipo\":\"COCINA\"}"
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"Ana\\u0000Maria\",\"tipo\":\"COCINA\"}"
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"   \",\"tipo\":\"COCINA\"}"
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"Prueba\",\"tipo\":\"HACKER\"}"
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d "{\"estancia_id\":$EST_ARC,\"nombre\":\"Prueba\",\"tipo\":\"<script>alert(1)</script>\"}"
+curl -s -w "$W" $BASE/incidencias -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_LUCIA,\"tipo\":\"HACKER\",\"motivo\":\"x\",\"fecha\":\"$HOY\"}"
+curl -s -w "$W" $BASE/incidencias -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_LUCIA,\"tipo\":\"FALTA\",\"motivo\":\"$LARGO\",\"fecha\":\"$HOY\"}"
+curl -s -w "$W" $BASE/incidencias -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_LUCIA,\"tipo\":\"FALTA\",\"motivo\":\"a\\u0000b\",\"fecha\":\"$HOY\"}"
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d '{"estancia_id":99999999999,"nombre":"Prueba","tipo":"COCINA"}'
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d '{"estancia_id":0,"nombre":"Prueba","tipo":"COCINA"}'
+curl -s -w "$W" $BASE/personal -H "$J" -H "$A_ARC" -d '{"estancia_id":-1,"nombre":"Prueba","tipo":"COCINA"}'
+curl -s -w "$W" $BASE/personal/99999999999 -H "$A_DIR"
+curl -s -w "$W" $BASE/personal/2147483648 -H "$A_DIR"
+curl -s -w "$W" $BASE/personal/0 -H "$A_DIR"
+curl -s -w "$W" $BASE/personal/-5 -H "$A_DIR"
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[$IDS101],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[$P_LUCIA],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\",\"estatus\":\"FALTA\"}"
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_ARC" -d "{\"ids_personal\":[$P_LUCIA],\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"$HOY\",\"hora_entrada\":\"25:99\"}"
+curl -s -w "$W" $BASE/horarios -H "$J" -H "$A_ARC" -d "{\"id_personal\":$P_LUCIA,\"id_turno\":$T_MAT,\"id_sala\":$S_LACT,\"fecha\":\"2026-13-45\"}"
+curl -s -w "$W" "$BASE/cobertura/estancia/1?fecha=no-es-fecha" -H "$A_ARC"
+curl -s -w "$W" -X PUT $BASE/personal/$P_LUCIA -H "$J" -H "$A_ARC" -d '{}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_LUCIA -H "$J" -H "$A_ARC" -d '{"tipo":"HACKER"}'
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_DIR" -d '{"nombre":"X","correo":"x@sonrisas.example","password":"corta","rol":"DIRECCION"}'
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_DIR" -d "{\"nombre\":\"X\",\"correo\":\"x@sonrisas.example\",\"password\":\"$(printf 'a%.0s' $(seq 1 80))\",\"rol\":\"DIRECCION\"}"
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_DIR" -d '{"nombre":"X","correo":"x@sonrisas.example","password":"ContrasenaLarga123","rol":"ROOT"}'
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_DIR" -d '{"nombre":"X","correo":"x@sonrisas.example","password":"ContrasenaLarga123","rol":"COORDINADORA"}'
+curl -s -w "$W" $BASE/usuarios -H "$J" -H "$A_DIR" -d '{"nombre":"X","correo":"no-es-correo","password":"ContrasenaLarga123","rol":"DIRECCION"}'
+curl -s -w "$W" $BASE/sala -H "$J" -H "$A_DIR" -d '{"estancia_id":1,"nombre":"X","personal_minimo":0}'
+curl -s -w "$W" $BASE/turnos -H "$J" -H "$A_DIR" -d '{"t_inicio":"99:99","t_final":"10:00","nombre":"X"}'
+curl -s -w "$W" $BASE/personal -H "Content-Type: text/plain" -H "$A_ARC" -d 'nombre=x'
+
+curl -s -o /dev/null -w "/docs %{http_code}\n" $BASE/docs
+curl -s -o /dev/null -w "/redoc %{http_code}\n" $BASE/redoc
+curl -s -o /dev/null -w "/openapi.json %{http_code}\n" $BASE/openapi.json
+docker exec prometheus wget -qO- http://web:8000/metrics | head -3
+docker exec prometheus wget -qO- http://localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
+docker exec prometheus wget -qO- --header="CF-Connecting-IP: 203.0.113.9" http://web:8000/metrics ; echo "codigo de salida: $?"
+
+sleep 61
+
+for i in $(seq 1 7); do curl -s -o /dev/null -w "intento $i -> %{http_code}\n" $BASE/login -H "$J" -d '{"correo":"direccion@sonrisas.example","password":"incorrecta123"}'; done
+curl -s -w "$W" $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"$PASS_DIR\"}"
+curl -si $BASE/login -H "$J" -d '{"correo":"a@b.co","password":"x"}' | grep -i -E "^(HTTP|retry-after|strict-transport|x-content|content-security)"
+
+sleep 61
+
+curl -s -o /dev/null -w "%{http_code}\n" $BASE/login -H "$J" -d "{\"correo\":\"direccion@sonrisas.example\",\"password\":\"$PASS_DIR\"}"
+
+for i in $(seq 1 12); do curl -s -o /dev/null -w "intento $i -> %{http_code}\n" $BASE/usuarios -H "$J" -H "$A_DIR" -d "{\"nombre\":\"Duplicado\",\"correo\":\"direccion@sonrisas.example\",\"password\":\"ContrasenaLarga123\",\"rol\":\"DIRECCION\"}"; done
+
+sleep 61
+
+for i in $(seq 1 130); do curl -s -o /dev/null -w "%{http_code}\n" $BASE/; done | sort | uniq -c
+
+docker exec prometheus sh -c 'for i in $(seq 1 130); do wget -q -O /dev/null http://web:8000/metrics || echo fallo; done; echo listo'
+
+sleep 61
+
+curl -s -G $BASE/cobertura --data-urlencode "fecha=$HOY" -H "$A_DIR" | jq '{estancias_total, estancias_completas, estancias_con_alerta, estancias: [.estancias[] | {nombre, estado, cobertura_completa, salas_con_alerta, presentes, programados, porcentaje}]}'
+curl -s -G $BASE/cobertura --data-urlencode "fecha=$AYER" -H "$A_DIR" | jq '[.estancias[] | {nombre, estado}]'
+curl -s -G $BASE/cobertura/estancia/$EST_ARC --data-urlencode "fecha=$HOY" -H "$A_ARC" | jq '{estado, hay_alerta, alertas: [.alertas[] | {sala, turno, minimo, presentes, ausentes, faltan}]}'
+curl -s -w "$W" $BASE/cobertura/estancia/999 -H "$A_DIR"
+curl -s -w "$W" $BASE/cobertura -H "$A_ARC"
+
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_ELENA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"07:00:00"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_SOFIA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"16:00:00"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_LUCIA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"16:05:00"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_LUCIA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"16:05:00"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/$AS_LUCIA/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"17:30:00"}'
+curl -s -w "$W" -X PUT $BASE/asistencia/999999/salida -H "$J" -H "$A_ARC" -d '{"hora_salida":"16:00:00"}'
+
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_PAS" -d "{\"ids_personal\":[$P_PAOLA,$P_IRENE],\"id_turno\":$T_MAT,\"id_sala\":$S_CAMI,\"fecha\":\"$HOY\",\"hora_entrada\":\"07:55:00\"}" | jq '{registradas: (.registradas|length), ya_registrados, cobertura: {estado: .cobertura.estado, presentes: .cobertura.presentes, minimo: .cobertura.minimo}}'
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_PAS" -d "{\"ids_personal\":[$P_PAOLA,$P_IRENE],\"id_turno\":$T_MAT,\"id_sala\":$S_CAMI,\"fecha\":\"$HOY\",\"hora_entrada\":\"07:55:00\"}" | jq '{registradas: (.registradas|length), ya_registrados}'
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_PAS" -d "{\"ids_personal\":[$P_PAOLA,$P_PAOLA],\"id_turno\":$T_MAT,\"id_sala\":$S_CAMI,\"fecha\":\"$HOY\",\"hora_entrada\":\"07:55:00\"}" | jq '{registradas: (.registradas|length), ya_registrados}'
+curl -s -w "$W" $BASE/asistencia/grupal -H "$J" -H "$A_GIR" -d "{\"ids_personal\":[$P_TERESA],\"id_turno\":$T_MAT,\"id_sala\":$S_EXPL,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\"}"
+curl -s -G $BASE/cobertura --data-urlencode "fecha=$HOY" -H "$A_DIR" | jq '[.estancias[] | {nombre, estado}]'
+
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR -H "$J" -H "$A_GIR" -d '{"nombre":"Pilar Vega Soto","tipo":"COCINA"}' | jq -c '{nombre, tipo, estatus}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR -H "$J" -H "$A_GIR" -d '{"tipo":"ASISTENTE"}' | jq -c '{nombre, tipo}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR -H "$J" -H "$A_GIR" -d '{"nombre":"Marta Soto"}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR/baja -H "$J" -H "$A_GIR" -d '{"fecha_baja":"2000-01-01"}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR/baja -H "$A_GIR" | jq -c '{nombre, estatus, fecha_baja}'
+curl -s -w "$W" -X PUT $BASE/personal/$P_PILAR/baja -H "$A_GIR"
+curl -s -G $BASE/cobertura/estancia/2 --data-urlencode "fecha=$HOY" -H "$A_GIR" | jq '.salas[] | {sala, programados, presentes, estado}'
+curl -s -w "$W" $BASE/asistencia -H "$J" -H "$A_GIR" -d "{\"id_personal\":$P_PILAR,\"id_turno\":$T_MAT,\"id_sala\":$S_EXPL,\"fecha\":\"$HOY\",\"hora_entrada\":\"08:00:00\",\"estatus\":\"PRESENTE\"}"
+
+echo "FIN DE LAS PRUEBAS"

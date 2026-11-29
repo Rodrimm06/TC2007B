@@ -176,8 +176,6 @@ fun SonrisasApp() {
                 } else {
                     AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }) {
                         name,
-                        email,
-                        phone,
                         type,
                         start,
                         end ->
@@ -188,7 +186,7 @@ fun SonrisasApp() {
                             }
                         }
                         workers.add(
-                            Worker(nextId, name, type, ownResidence, email, phone, start, end)
+                            Worker(nextId, name, type, ownResidence, start = start, end = end)
                         )
                         nav.popBackStack()
                     }

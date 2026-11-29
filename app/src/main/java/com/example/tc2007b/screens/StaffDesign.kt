@@ -19,8 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
@@ -164,11 +162,9 @@ fun StaffMockup(
 fun AddWorkerMockup(
     residence: String,
     onBack: () -> Unit,
-    onSave: (String, String, String, String, String, String) -> Unit,
+    onSave: (String, String, String, String) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    var email by rememberSaveable { mutableStateOf("") }
-    var phone by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf("Auxiliar educativa") }
     var start by rememberSaveable { mutableStateOf("08:00") }
     var end by rememberSaveable { mutableStateOf("16:00") }
@@ -182,8 +178,6 @@ fun AddWorkerMockup(
                 fontSize = 11.sp,
             )
             Column { Field("Nombre completo", name, { name = it }) }
-            Column { Field("Correo electrónico", email, { email = it }, Icons.Default.MailOutline) }
-            Column { Field("Teléfono", phone, { phone = it }, Icons.Default.Phone) }
             Choice(
                 "Puesto",
                 type,
@@ -229,17 +223,14 @@ fun AddWorkerMockup(
                     val validTime = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
                     error =
                         when {
-                            name.isBlank() || email.isBlank() || phone.isBlank() ->
-                                "Completa todos los campos."
-                            !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
-                                "Ingresa un correo electrónico válido."
+                            name.isBlank() -> "Completa todos los campos."
                             !validTime.matches(start) || !validTime.matches(end) ->
                                 "Escribe el horario en formato HH:mm."
                             start >= end -> "La salida debe ser posterior a la entrada."
                             else -> ""
                         }
                     if (error.isEmpty())
-                        onSave(name.trim(), email.trim(), phone.trim(), type, start, end)
+                        onSave(name.trim(), type, start, end)
                 },
                 Icons.Default.Check,
             )
@@ -262,8 +253,6 @@ fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
                 Text("Horario: ${worker.start}–${worker.end}", color = Ink)
                 Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
                 Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)
-                if (worker.email.isNotEmpty()) Text("Correo: ${worker.email}", color = Ink)
-                if (worker.phone.isNotEmpty()) Text("Teléfono: ${worker.phone}", color = Ink)
             }
             SecondaryButton("Volver", onBack)
             DemoNote()

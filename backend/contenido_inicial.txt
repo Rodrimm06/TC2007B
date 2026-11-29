@@ -1,0 +1,136 @@
+=====================================================================================
+ CONTENIDO DE database/seed.sql
+=====================================================================================
+ El seed no crea tablas (eso lo hace schema.sql). Solo inserta datos de prueba.
+ Se ejecuta una sola vez, al crear la base. Todas las fechas son relativas a "hoy"
+ (en horario de Monterrey, el dia en que se creo la base).
+
+ OJO 1: el Dockerfile de database/ solo copia schema.sql. Para que el seed se cargue
+        agrega esta linea (y reconstruye con  docker compose down -v && docker compose up -d --build):
+            COPY seed.sql /docker-entrypoint-initdb.d/02-seed.sql
+ OJO 2: el seed solo guarda los hashes bcrypt. Las contrasenas en texto no estan en el
+        zip (el comentario dice que estan en el README y en el reporte final).
+ OJO 3: los ids los asigna la base. Estancias salen 1, 2 y 3 (un solo INSERT directo);
+        los demas ids dependen del orden de los JOIN, por eso las pruebas los consultan.
+
+
+1. ESTANCIAS (3)
+-------------------------------------------------------------------------------------
+ id  nombre            ubicacion
+ 1   Arcoíris          Monterrey, N.L.
+ 2   Los Girasoles     San Pedro Garza García, N.L.
+ 3   Pequeños Pasos    San Nicolás de los Garza, N.L.
+
+
+2. SALAS (4)   (min_personal = minimo de personal requerido)
+-------------------------------------------------------------------------------------
+ estancia          sala           min_personal
+ Arcoíris          Lactantes      2
+ Arcoíris          Maternal       2
+ Los Girasoles     Exploradores   2
+ Pequeños Pasos    Caminadores    2
+
+
+3. TURNOS (2)
+-------------------------------------------------------------------------------------
+ nombre        hora_inicio   hora_fin
+ Matutino      08:00         16:00
+ Vespertino    12:00         20:00
+ (solo se usa el Matutino en horarios y asistencias)
+
+
+4. USUARIOS (4)   (password_hash = bcrypt costo 12)
+-------------------------------------------------------------------------------------
+ nombre         correo                                      rol            estancia
+ Robert Salas   direccion@sonrisas.example                  DIRECCION      (ninguna)
+ Mariana Vega   coordinadora.arcoiris@sonrisas.example      COORDINADORA   Arcoíris
+ Laura Pérez    coordinadora.girasoles@sonrisas.example     COORDINADORA   Los Girasoles
+ Carmen Ruiz    coordinadora.pasos@sonrisas.example         COORDINADORA   Pequeños Pasos
+
+
+5. PERSONAL (11)   (alta/baja = dias antes de hoy)
+-------------------------------------------------------------------------------------
+ estancia          nombre            tipo              estatus    alta (hace)   baja (hace)
+ Arcoíris          Lucía Herrera     ASISTENTE         ACTIVO     90 dias       -
+ Arcoíris          Sofía Ramírez     MAESTRA_TITULAR   ACTIVO     120 dias      -
+ Arcoíris          Ana Morales       ASISTENTE         ACTIVO     60 dias       -
+ Arcoíris          Daniela Cruz      MAESTRA_TITULAR   ACTIVO     200 dias      -
+ Arcoíris          Elena Torres      ASISTENTE         ACTIVO     45 dias       -
+ Los Girasoles     Marta Soto        MAESTRA_TITULAR   ACTIVO     150 dias      -
+ Los Girasoles     Rosa Díaz         ASISTENTE         ACTIVO     80 dias       -
+ Los Girasoles     Pilar Vega        ASISTENTE         ACTIVO     30 dias       -
+ Los Girasoles     Teresa Ortiz      ASISTENTE         INACTIVO   100 dias      10 dias
+ Pequeños Pasos    Paola Luna        MAESTRA_TITULAR   ACTIVO     5 dias        -
+ Pequeños Pasos    Irene Campos      ASISTENTE         ACTIVO     70 dias       -
+ (10 activos y 1 inactivo; Teresa Ortiz no tiene horario ni asistencia)
+
+
+6. HORARIOS (30 = 10 personas x 3 dias)   Turno Matutino, dias: hoy, ayer y antier
+-------------------------------------------------------------------------------------
+ estancia          persona           sala
+ Arcoíris          Lucía Herrera     Lactantes
+ Arcoíris          Sofía Ramírez     Lactantes
+ Arcoíris          Ana Morales       Lactantes
+ Arcoíris          Daniela Cruz      Maternal
+ Arcoíris          Elena Torres      Maternal
+ Los Girasoles     Marta Soto        Exploradores
+ Los Girasoles     Rosa Díaz         Exploradores
+ Los Girasoles     Pilar Vega        Exploradores
+ Pequeños Pasos    Paola Luna        Caminadores
+ Pequeños Pasos    Irene Campos      Caminadores
+
+
+7. ASISTENCIA (24 = 8 personas x 3 dias)   Turno Matutino
+-------------------------------------------------------------------------------------
+ Capturada por la coordinadora de la estancia (id_encargado).
+ Pequeños Pasos NO tiene asistencias en ningun dia.
+
+ HOY (salida pendiente, hora_salida = NULL en todas)
+ estancia        persona           sala           entrada   estatus
+ Arcoíris        Lucía Herrera     Lactantes      07:58     PRESENTE
+ Arcoíris        Sofía Ramírez     Lactantes      NULL      FALTA
+ Arcoíris        Ana Morales       Lactantes      NULL      FALTA
+ Arcoíris        Daniela Cruz      Maternal       08:14     RETARDO
+ Arcoíris        Elena Torres      Maternal       07:50     PRESENTE
+ Los Girasoles   Marta Soto        Exploradores   07:57     PRESENTE
+ Los Girasoles   Rosa Díaz         Exploradores   07:59     PRESENTE
+ Los Girasoles   Pilar Vega        Exploradores   08:00     PRESENTE
+
+ AYER y ANTIER (las mismas 8 personas)
+   hora_entrada = la misma de la tabla de hoy (Sofía y Ana si tienen entrada: 07:55 y 07:50)
+   hora_salida  = 16:03
+   estatus      = PRESENTE para todas
+
+
+8. INCIDENCIAS (3)
+-------------------------------------------------------------------------------------
+ estancia        persona         registro por (correo)                     tipo         motivo                          fecha
+ Arcoíris        Daniela Cruz    coordinadora.arcoiris@sonrisas.example    RETARDO      Transporte                      hoy
+ Arcoíris        Ana Morales     coordinadora.arcoiris@sonrisas.example    FALTA        Aviso de ausencia               hoy
+ Los Girasoles   Pilar Vega      coordinadora.girasoles@sonrisas.example   INCIDENCIA   Cambio de sala por la mañana    ayer
+
+
+9. TABLAS SIN DATOS EN EL SEED
+-------------------------------------------------------------------------------------
+ tarea, tarea_item (no tienen endpoints todavia en main.py)
+
+
+10. RESUMEN DE CONTEOS
+-------------------------------------------------------------------------------------
+ estancia 3 | sala 4 | turno 2 | usuario 4 | personal 11 | horario 30 | asistencia 24 | incidencia 3
+
+
+11. LO QUE PRODUCE EN LA COBERTURA (RF-05 / RF-07)
+-------------------------------------------------------------------------------------
+ HOY
+   Arcoíris / Lactantes      minimo 2, presentes 1 (Lucía), ausentes 2   -> INSUFICIENTE (alerta)
+   Arcoíris / Maternal       minimo 2, presentes 2 (1 con retardo)       -> COMPLETA
+   Los Girasoles / Exploradores  minimo 2, presentes 3                   -> COMPLETA
+   Pequeños Pasos / Caminadores  minimo 2, presentes 0, sin reportar 2   -> PENDIENTE
+ AYER y ANTIER
+   Arcoíris COMPLETA | Los Girasoles COMPLETA | Pequeños Pasos INSUFICIENTE (nadie registrado)
+ Resumen de Direccion hoy: 3 estancias, 1 completa, 1 con alerta, 1 pendiente.
+ Porcentaje de hoy: Arcoíris 3 de 5 (60 %), Girasoles 3 de 3 (100 %), Pequeños Pasos 0 de 2 (0 %).
+
+ Nota: tu mockup de Direccion muestra 83 %, 89 % y 100 % con 12, 9 y 9 personas; el seed
+ tiene menos personal, por eso los numeros no coinciden con los del mockup.
