@@ -1,0 +1,124 @@
+services:
+  web:
+    build: ./api
+    restart: unless-stopped
+    # Solo recibe las variables que necesita (no todo el .env)
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?Falta DB_NAME en el archivo .env}
+      DB_USER: ${USER_NAME:?Falta USER_NAME en el archivo .env}
+      USER_PASSWORD: ${USER_PASSWORD:?Falta USER_PASSWORD en el archivo .env}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el archivo .env}
+      # Swagger/OpenAPI apagados (poner HABILITAR_DOCS=1 en .env solo para correr ZAP)
+      HABILITAR_DOCS: ${HABILITAR_DOCS:-0}
+      # Redes de Docker en las que se confia para leer CF-Connecting-IP y para /metrics
+      PROXIES_CONFIABLES: ${PROXIES_CONFIABLES:-172.16.0.0/12}
+    # Solo localhost: desde fuera se entra unicamente por el tunel de Cloudflare
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db_net
+      - monitoring_net
+      - tunnel_net
+
+  # Tunel de Cloudflare: da el HTTPS/TLS real (RNF-04). Cloudflare termina TLS y manda el trafico
+  # por el tunel a http://web:8000. Las peticiones que llegan por aqui traen CF-Connecting-IP, que la
+  # API usa para el rate limiter y para bloquear /metrics desde fuera.
+  #
+  # Modo actual: QUICK TUNNEL (no requiere cuenta, dominio ni token). La URL publica
+  # https://xxxx.trycloudflare.com sale en:  docker logs cloudflared
+  # (cambia cada vez que se reinicia el contenedor).
+  #
+  # Para usar un tunel con nombre y dominio propio: poner TUNNEL_TOKEN en .env, cambiar el command por
+  #   command: tunnel --no-autoupdate --protocol http2 run
+  # y descomentar el bloque environment de abajo. En Zero Trust, el Public Hostname apunta a http://web:8000.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    # --protocol http2 usa TCP 443: las redes escolares (Tec) suelen bloquear QUIC/UDP 7844
+    command: tunnel --no-autoupdate --protocol http2 --url http://web:8000
+    # environment:
+    #   TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Falta TUNNEL_TOKEN en el archivo .env}
+    depends_on:
+      - web
+    networks:
+      - tunnel_net
+
+  # La base de datos no publica ningun puerto: solo la API y el exporter llegan a ella por db_net
+  postgres:
+    build: ./database
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${USER_NAME:?Falta USER_NAME en el archivo .env}
+      POSTGRES_PASSWORD: ${USER_PASSWORD:?Falta USER_PASSWORD en el archivo .env}
+      POSTGRES_DB: ${DB_NAME:?Falta DB_NAME en el archivo .env}
+      EXPORTER_PASSWORD: ${EXPORTER_PASSWORD:?Falta EXPORTER_PASSWORD en el archivo .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  pgexporter:
+    image: prometheuscommunity/postgres-exporter:latest
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/${DB_NAME}?sslmode=disable"
+      DATA_SOURCE_USER: prometheus_exporter
+      DATA_SOURCE_PASS: ${EXPORTER_PASSWORD:?Falta EXPORTER_PASSWORD en el archivo .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db_net
+      - monitoring_net
+
+  # Prometheus no publica puerto: Grafana lo consulta por monitoring_net
+  prometheus:
+    image: prom/prometheus:latest
+    restart: always
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - pgexporter
+      - web
+    networks:
+      - monitoring_net
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: always
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Falta GRAFANA_ADMIN_PASSWORD en el archivo .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+    depends_on:
+      - prometheus
+    networks:
+      - monitoring_net
+
+# db_net: solo base de datos, API y exporter (Grafana y Prometheus no pueden llegar a la base)
+# monitoring_net: API, exporter, Prometheus y Grafana
+# tunnel_net: solo API y cloudflared (el tunel no puede llegar a la base ni al monitoreo)
+networks:
+  db_net:
+  monitoring_net:
+  tunnel_net:
+
+volumes:
+  pgdata:
+  grafana-data:

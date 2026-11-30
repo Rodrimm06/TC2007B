@@ -27,7 +27,7 @@ val positions = linkedMapOf(
     "ADMINISTRATIVO" to "Administración",
 )
 
-val serviceZone: ZoneId = ZoneId.of("America/Mexico_City")
+val serviceZone: ZoneId = ZoneId.of("America/Monterrey")
 
 data class Option(val id: Int, val name: String)
 data class Shift(val id: Int, val name: String, val start: String, val end: String)

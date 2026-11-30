@@ -29,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.tc2007b.BuildConfig
 import com.example.tc2007b.components.BottomMenu
 import com.example.tc2007b.data.ApiError
 import com.example.tc2007b.data.ApiSession
@@ -84,7 +85,6 @@ fun SonrisasApp() {
     val scope = rememberCoroutineScope()
     var credentials by remember { mutableStateOf<ApiSession?>(null) }
     var demoUser by remember { mutableStateOf<User?>(null) }
-    var savedServer by remember { mutableStateOf("") }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
@@ -100,7 +100,6 @@ fun SonrisasApp() {
 
     LaunchedEffect(Unit) {
         try {
-            savedServer = store.lastServer()
             val saved = store.read()
             if (saved != null) {
                 snapshot = data.snapshot(saved)
@@ -295,16 +294,16 @@ fun SonrisasApp() {
                 if (credentials != null) {
                     LaunchedEffect(credentials) { goHome() }
                 } else {
-                    LoginMockup(savedServer, busy, loginError,
-                        onSubmit = { server, email, password ->
+                    LoginMockup(busy, loginError,
+                        onSubmit = { email, password ->
                             if (!busy) {
                                 busy = true
                                 loginError = ""
                                 scope.launch {
                                     try {
+                                        val server = BuildConfig.API_BASE_URL.ifBlank { store.lastServer() }
                                         val active = data.login(server, email, password)
                                         store.save(active)
-                                        savedServer = active.server
                                         snapshot = data.snapshot(active)
                                         online = data.connected()
                                         selectedResidence = ""

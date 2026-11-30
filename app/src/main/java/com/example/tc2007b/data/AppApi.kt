@@ -51,15 +51,16 @@ fun sessionFromToken(server: String, email: String, token: String): ApiSession {
 class AppApi {
     suspend fun login(serverText: String, email: String, password: String): ApiSession {
         val server = serverText.trim().trimEnd('/')
+        if (server.isBlank()) throw ApiError(0, "El servidor de la app aún no está configurado.")
         val uri = try {
             URI(server)
         } catch (_: Exception) {
-            throw ApiError(0, "Escribe una dirección válida del servidor.")
+            throw ApiError(0, "El servidor de la app debe tener una dirección válida.")
         }
         if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null ||
             !uri.path.isNullOrEmpty() || uri.query != null || uri.fragment != null
         ) {
-            throw ApiError(0, "Escribe la dirección HTTPS del servidor, sin rutas adicionales.")
+            throw ApiError(0, "El servidor de la app debe tener una dirección HTTPS válida.")
         }
         val body = json("correo" to email, "password" to password)
         val response = JSONObject(request(server, null, "/login", "POST", body))

@@ -51,16 +51,13 @@ import com.example.tc2007b.ui.theme.Teal
 // Pantalla para iniciar sesión o entrar a la demostración
 @Composable
 fun LoginMockup(
-    savedServer: String,
     busy: Boolean,
     loginError: String,
-    onSubmit: (String, String, String) -> Unit,
+    onSubmit: (String, String) -> Unit,
     onDemo: (User) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var server by rememberSaveable { mutableStateOf(savedServer) }
-    var configure by rememberSaveable { mutableStateOf(savedServer.isBlank()) }
     var tried by rememberSaveable { mutableStateOf(loginError.isNotEmpty()) }
     val error = tried && loginError.isNotEmpty()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -153,18 +150,13 @@ fun LoginMockup(
                     lineHeight = 15.sp,
                 )
             }
-            if (configure) {
-                Field("Dirección HTTPS del servidor", server, { server = it; tried = false })
-            } else {
-                SecondaryButton("Cambiar servidor", { configure = true })
-            }
             PrimaryButton(
                 if (busy) "Conectando…" else "Iniciar sesión",
                 {
                     tried = true
-                    onSubmit(server, name.trim(), password)
+                    onSubmit(name.trim(), password)
                 },
-                enabled = !busy && name.isNotBlank() && password.isNotEmpty() && server.isNotBlank(),
+                enabled = !busy && name.isNotBlank() && password.isNotEmpty(),
             )
             Spacer(Modifier.height(2.dp))
             Text(
