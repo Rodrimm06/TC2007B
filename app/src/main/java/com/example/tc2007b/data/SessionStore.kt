@@ -27,6 +27,7 @@ class SessionStore(
     private val server = stringPreferencesKey("server")
     private val email = stringPreferencesKey("email")
     private val token = stringPreferencesKey("token")
+    private val displayName = stringPreferencesKey("name")
 
     suspend fun lastServer(): String = preferences.data.first()[server].orEmpty()
 
@@ -37,6 +38,7 @@ class SessionStore(
         val savedEmail = values[email] ?: return@withContext null
         val session = runCatching {
             sessionFromToken(savedServer, savedEmail, decrypt(savedToken, savedServer, savedEmail))
+                .copy(name = values[displayName].orEmpty())
         }.getOrNull()
         if (session == null || session.expired) {
             clear()
@@ -51,6 +53,7 @@ class SessionStore(
             it[server] = session.server
             it[email] = session.email
             it[token] = encrypted
+            it[displayName] = session.name
         }
     }
 
@@ -58,6 +61,7 @@ class SessionStore(
         preferences.edit {
             it.remove(email)
             it.remove(token)
+            it.remove(displayName)
         }
     }
 

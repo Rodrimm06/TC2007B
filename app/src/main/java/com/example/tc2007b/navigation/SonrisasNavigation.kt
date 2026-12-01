@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,6 +89,7 @@ fun SonrisasApp() {
     var demoUser by remember { mutableStateOf<User?>(null) }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(AppSnapshot()) }
@@ -125,7 +128,7 @@ fun SonrisasApp() {
     val profile = session?.profile ?: demoUser?.role
     val direction = profile == role.direccion
     val demo = session == null
-    val name = session?.email?.substringBefore('@') ?: demoUser?.name.orEmpty()
+    val name = session?.name?.substringBefore(' ')?.ifBlank { null } ?: session?.email?.substringBefore('@') ?: demoUser?.name.orEmpty()
     val workers = if (demo) demoWorkers else snapshot.workers
     val records = if (demo) demoRecords else snapshot.records
     val offices = if (demo) workers.map { it.residence }.distinct() else snapshot.residences.map { it.name }
@@ -202,9 +205,15 @@ fun SonrisasApp() {
         }
     }
 
-    fun logout() {
+    fun logout(force: Boolean = false) {
         if (busy) return
         val active = credentials
+        // Si hay registros sin enviar se avisa antes de cerrar sesión; no se borran (RF-08)
+        if (active != null && !force && snapshot.queued.isNotEmpty()) {
+            confirmLogout = true
+            return
+        }
+        confirmLogout = false
         if (active == null) {
             demoUser = null
             lastRecord = null
@@ -223,6 +232,15 @@ fun SonrisasApp() {
         data.connectionChanges().collect { connected ->
             online = connected
             if (connected) refresh(active)
+        }
+    }
+    // RF-08: mientras haya registros por enviar y conexión, se reintenta solo cada 30 segundos
+    // (el primer intento al volver la red puede fallar si el servidor todavía no responde)
+    LaunchedEffect(session) {
+        val active = session ?: return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            if (online && snapshot.queued.isNotEmpty()) refresh(active)
         }
     }
     LaunchedEffect(session) {
@@ -244,9 +262,26 @@ fun SonrisasApp() {
     val accountRoute = "add_account"
     val pendingRoute = "pending_sync"
 
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Hay registros sin enviar") },
+            text = {
+                Text(
+                    "${snapshot.queued.size} registro(s) siguen guardados en este teléfono porque no se han podido enviar. " +
+                        "Si cierras sesión no se pierden: se enviarán cuando vuelvas a entrar con internet."
+                )
+            },
+            confirmButton = { TextButton(onClick = { logout(force = true) }) { Text("Cerrar sesión") } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Seguir aquí") } },
+        )
+    }
+
     Scaffold(
         containerColor = Background,
         topBar = {
+            // Deja espacio para la barra de estado del teléfono antes del aviso de conexión
+            Column(Modifier.fillMaxWidth().background(PaleBlue).statusBarsPadding()) {
             if (session != null && route != ScreenNames.Login.route) {
                 val pending = snapshot.queued.size
                 Column(Modifier.fillMaxWidth().background(PaleBlue).padding(horizontal = 12.dp)) {
@@ -266,6 +301,7 @@ fun SonrisasApp() {
                         }
                     }
                 }
+            }
             }
         },
         bottomBar = {
@@ -341,10 +377,10 @@ fun SonrisasApp() {
             composable(ScreenNames.StaffAdd.route) {
                 if (profile != role.coordinacion) noAccess(::toLogin)
                 else AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }, demo = demo, busy = busy) {
-                    workerName, email, phone, position, start, end ->
+                    workerName, position ->
                     if (session == null) {
                         val id = (demoWorkers.maxOfOrNull { it.id } ?: 0) + 1
-                        demoWorkers.add(Worker(id, workerName, position, ownResidence, email, phone, start, end))
+                        demoWorkers.add(Worker(id, workerName, position, ownResidence))
                         nav.popBackStack()
                     } else if (!busy) {
                         busy = true
@@ -469,7 +505,7 @@ fun SonrisasApp() {
             }
             composable(pendingRoute) {
                 if (session == null || profile != role.coordinacion) noAccess(::toLogin)
-                else PendingScreen(snapshot.queued, refreshing || busy, onBack = { nav.popBackStack() },
+                else PendingScreen(snapshot.queued, refreshing || busy, names = snapshot.workers.associate { it.id to it.name }, onBack = { nav.popBackStack() },
                     onRetry = {
                         scope.launch {
                             data.retry(session)

@@ -80,6 +80,7 @@ fun AddAccount(
 fun PendingScreen(
     items: List<PendingChange>,
     busy: Boolean,
+    names: Map<Int, String> = emptyMap(),
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onDiscard: (Int) -> Unit,
@@ -92,7 +93,7 @@ fun PendingScreen(
             for (item in items) {
                 val payload = JSONObject(item.contents)
                 val title = if (item.kind == "personal") payload.optString("nombre")
-                    else "${item.kind.replaceFirstChar { it.uppercase() }} · Persona ${payload.optInt("id_personal")}"
+                    else "${item.kind.replaceFirstChar { it.uppercase() }} · ${names[payload.optInt("id_personal")] ?: "Persona ${payload.optInt("id_personal")}"}"
                 Text(title, color = Ink)
                 Text(item.error.ifEmpty { "Pendiente de enviar" }, color = Muted, fontSize = 12.sp)
                 TextButton(onClick = { discard = item }, enabled = !busy) { Text("Descartar") }

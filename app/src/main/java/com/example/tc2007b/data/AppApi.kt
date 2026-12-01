@@ -17,6 +17,7 @@ data class ApiSession(
     val profile: role,
     val residenceId: Int,
     val expires: Long,
+    val name: String = "",
 ) {
     val owner get() = "$server|$id|${profile.name}|$residenceId"
     val expired get() = System.currentTimeMillis() / 1000 >= expires
@@ -64,7 +65,7 @@ class AppApi {
         }
         val body = json("correo" to email, "password" to password)
         val response = JSONObject(request(server, null, "/login", "POST", body))
-        return sessionFromToken(server, email, response.getString("access_token"))
+        return sessionFromToken(server, email, response.getString("access_token")).copy(name = response.text("nombre"))
     }
 
     suspend fun list(session: ApiSession, path: String): JSONArray =
