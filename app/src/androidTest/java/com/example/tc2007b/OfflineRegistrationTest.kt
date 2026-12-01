@@ -49,7 +49,7 @@ class OfflineRegistrationTest {
                 dao.saveCache(CachedData(session.owner, "datos", seed.toString()))
                 val app = AppData(context, dao)
                 val worker = app.snapshot(session).workers.single()
-                app.queueStaff(session, "Alta sin conexión", "Auxiliar educativa")
+                app.queueStaff(session, "Alta sin conexión", "Asistente")
                 app.queueAttendance(session, worker, true, Shift(3, "Mañana", "08:00", "16:00"), 5)
             }
             inDatabase { database ->

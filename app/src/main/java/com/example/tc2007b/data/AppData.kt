@@ -20,11 +20,11 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 val positions = linkedMapOf(
-    "MAESTRA_TITULAR" to "Educadora titular",
-    "ASISTENTE" to "Auxiliar educativa",
+    "MAESTRA_TITULAR" to "Maestra titular",
+    "ASISTENTE" to "Asistente",
     "COCINA" to "Cocina",
     "LIMPIEZA" to "Limpieza",
-    "ADMINISTRATIVO" to "Administración",
+    "ADMINISTRATIVO" to "Administrativo",
 )
 
 val serviceZone: ZoneId = ZoneId.of("America/Monterrey")
@@ -238,6 +238,7 @@ class AppData(
                 active = item.text("estatus") == "ACTIVO",
                 shiftId = record?.optInt("id_turno") ?: scheduled?.optInt("id_turno") ?: 0,
                 roomId = record?.optInt("id_sala") ?: scheduled?.optInt("id_sala") ?: 0,
+                absent = record != null && record.text("hora_entrada").isEmpty(),
             )
         }.toMutableList()
         val records = mutableListOf<AttendanceRecord>()

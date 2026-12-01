@@ -137,6 +137,7 @@ fun AttendanceMockup(
                         Pill(
                             when {
                                 worker.exit != null -> "Jornada completa"
+                                worker.absent -> "Falta registrada hoy"
                                 worker.entry != null -> "Entrada registrada · Salida pendiente"
                                 else -> "Entrada pendiente"
                             },
@@ -193,7 +194,7 @@ fun AttendanceMockup(
                         }
                     }
                     val allowed =
-                        if (entry) worker.entry == null
+                        if (entry) worker.entry == null && !worker.absent
                         else worker.entry != null && worker.exit == null
                     Column(
                         Modifier.fillMaxWidth().background(PaleBlue, Shape).padding(16.dp),
@@ -206,6 +207,7 @@ fun AttendanceMockup(
                         Text(
                             if (allowed)
                                 "Registrarás la ${if (entry) "entrada" else "salida"} de ${worker.name} en tu estancia. Aún no está confirmada."
+                            else if (entry && worker.absent) "Esta persona tiene registrada una falta hoy."
                             else if (entry) "La entrada de esta persona ya está registrada."
                             else if (worker.entry == null)
                                 "Primero registra la entrada de esta persona."
