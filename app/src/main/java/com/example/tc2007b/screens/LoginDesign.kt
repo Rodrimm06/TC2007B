@@ -158,40 +158,11 @@ fun LoginMockup(
                 },
                 enabled = !busy && name.isNotBlank() && password.isNotEmpty(),
             )
-            Spacer(Modifier.height(2.dp))
             Text(
-                "SIMULAR ACCESO · SOLO DEMOSTRACIÓN",
-                color = Ink,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            // Botones para probar los dos roles
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) {
-                    SecondaryButton(
-                        "Coordinadora",
-                        {
-                            if (!busy) onDemo(
-                                User(100, "Mariana", "", "Estancia Arcoíris", 1, role.coordinacion)
-                            )
-                        },
-                        Icons.Default.PersonOutline,
-                    )
-                }
-                Box(Modifier.weight(1f)) {
-                    SecondaryButton(
-                        "Dirección",
-                        { if (!busy) onDemo(User(101, "Gabriela", "", "", 0, role.direccion)) },
-                        Icons.Default.Apartment,
-                    )
-                }
-            }
-            Text(
-                "En producción, el perfil se asigna a tu cuenta; no se elige al iniciar sesión.",
+                "Tu perfil (coordinadora o dirección) se asigna a tu cuenta; no se elige al iniciar sesión.",
                 color = Muted,
                 fontSize = 10.sp,
             )
-            DemoNote()
         }
     }
 }
