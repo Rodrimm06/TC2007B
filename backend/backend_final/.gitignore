@@ -1,0 +1,43 @@
+# Secretos: nunca subir el .env real (usar .env.example como plantilla)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+cert.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+
+# Datos locales de Docker / bases de datos
+pgdata/
+grafana-data/
+*.sqlite3
+*.db
+
+# Logs
+*.log
+
+# Reportes generados por ZAP (se adjuntan al reporte final, no al repo)
+reportes/
+ZAP-*.html
+ZAP-*.json
+
+# Sistema operativo / editores
+.DS_Store
+__MACOSX/
+Thumbs.db
+.vscode/
+.idea/
+*.swp
