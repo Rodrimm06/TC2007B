@@ -19,9 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Avatar
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.data.positions
 import com.example.tc2007b.components.Field
 import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.PrimaryButton
@@ -66,6 +64,7 @@ fun StaffMockup(
     workers: List<Worker>,
     onAdd: () -> Unit,
     onPerson: (Worker) -> Unit,
+    demo: Boolean = true,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var active by rememberSaveable { mutableStateOf(true) }
@@ -154,61 +153,29 @@ fun StaffMockup(
                 }
                 HorizontalDivider(color = Line)
             }
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
 
-// Formulario para agregar personal
+// Formulario para agregar personal (RF-02: solo nombre y tipo, RNF-11)
 @Composable
 fun AddWorkerMockup(
     residence: String,
     onBack: () -> Unit,
-    onSave: (String, String, String, String, String, String) -> Unit,
+    demo: Boolean = true,
+    busy: Boolean = false,
+    onSave: (String, String) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    var email by rememberSaveable { mutableStateOf("") }
-    var phone by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf("Auxiliar educativa") }
-    var start by rememberSaveable { mutableStateOf("08:00") }
-    var end by rememberSaveable { mutableStateOf("16:00") }
+    var type by rememberSaveable { mutableStateOf(positions.values.first()) }
     var error by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Agregar personal", "Coordinadora · $residence", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "Completa los datos y el horario habitual. Todos los campos son obligatorios.",
-                color = Muted,
-                fontSize = 11.sp,
-            )
+            Text("Registra el nombre y el tipo de personal de la persona en tu estancia.", color = Muted, fontSize = 11.sp)
             Column { Field("Nombre completo", name, { name = it }) }
-            Column { Field("Correo electrónico", email, { email = it }, Icons.Default.MailOutline) }
-            Column { Field("Teléfono", phone, { phone = it }, Icons.Default.Phone) }
-            Choice(
-                "Puesto",
-                type,
-                listOf(
-                    "Auxiliar educativa",
-                    "Educadora",
-                    "Cocinera",
-                    "Limpieza",
-                    "Cuidador",
-                    "Guardia",
-                    "Encargada",
-                ),
-            ) {
-                type = it
-            }
-            Text("Horario asignado", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Field("Entrada", start, { start = it }, Icons.Default.Schedule)
-                }
-                Column(Modifier.weight(1f)) {
-                    Field("Salida", end, { end = it }, Icons.Default.Schedule)
-                }
-            }
-            Text("Formato de 24 horas · Lunes a viernes", color = Muted, fontSize = 10.sp)
+            Choice("Tipo de personal", type, positions.values.toList()) { type = it }
             Text("Estancia asignada", color = Muted, fontSize = 10.sp)
             Row(
                 Modifier.fillMaxWidth()
@@ -226,32 +193,21 @@ fun AddWorkerMockup(
             PrimaryButton(
                 "Guardar personal",
                 {
-                    val validTime = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
-                    error =
-                        when {
-                            name.isBlank() || email.isBlank() || phone.isBlank() ->
-                                "Completa todos los campos."
-                            !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
-                                "Ingresa un correo electrónico válido."
-                            !validTime.matches(start) || !validTime.matches(end) ->
-                                "Escribe el horario en formato HH:mm."
-                            start >= end -> "La salida debe ser posterior a la entrada."
-                            else -> ""
-                        }
-                    if (error.isEmpty())
-                        onSave(name.trim(), email.trim(), phone.trim(), type, start, end)
+                    error = if (name.isBlank() || name.length > 255) "Escribe el nombre completo." else ""
+                    if (error.isEmpty()) onSave(name.trim(), type)
                 },
                 Icons.Default.Check,
+                enabled = !busy,
             )
             SecondaryButton("Cancelar", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
 
 // Datos de una persona del personal
 @Composable
-fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
+fun WorkerDetail(worker: Worker?, onBack: () -> Unit, demo: Boolean = true) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Detalle del personal", worker?.residence ?: "Personal", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -262,11 +218,9 @@ fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
                 Text("Horario: ${worker.start}–${worker.end}", color = Ink)
                 Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
                 Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)
-                if (worker.email.isNotEmpty()) Text("Correo: ${worker.email}", color = Ink)
-                if (worker.phone.isNotEmpty()) Text("Teléfono: ${worker.phone}", color = Ink)
             }
             SecondaryButton("Volver", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }

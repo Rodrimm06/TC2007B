@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.components.SecondaryButton
 import com.example.tc2007b.components.PercentCard
 import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.ResidenceCard
@@ -55,8 +56,10 @@ fun DirectionMockup(
     workers: List<Worker>,
     onResidence: (String) -> Unit,
     onLogout: () -> Unit,
+    residences: List<String> = workers.map { it.residence }.distinct(),
+    onAddAccount: (() -> Unit)? = null,
+    demo: Boolean = true,
 ) {
-    val residences = workers.map { it.residence }.distinct()
     var filter by rememberSaveable { mutableStateOf("Todas las estancias") }
     val shown =
         if (filter == "Todas las estancias") workers else workers.filter { it.residence == filter }
@@ -70,9 +73,10 @@ fun DirectionMockup(
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(today, Modifier.weight(1f), color = Muted, fontSize = 11.sp)
-                Pill("♧ Solo consulta", SoftGray, Muted)
+                if (demo) Pill("♧ Solo consulta", SoftGray, Muted)
             }
             Choice("Estancia", filter, listOf("Todas las estancias") + residences) { filter = it }
+            if (onAddAccount != null) SecondaryButton("Registrar usuario", onAddAccount)
             PercentCard(shown, "Asistencia general de hoy", general = true)
             Text("Por estancia", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             residences
@@ -84,14 +88,19 @@ fun DirectionMockup(
                         { onResidence(residence) },
                     )
                 }
-            DemoNote("Solo consulta · Datos de demostración")
+            if (demo) DemoNote("Solo consulta · Datos de demostración")
         }
     }
 }
 
 // Lista de estancias para dirección
 @Composable
-fun ResidencesMockup(workers: List<Worker>, onResidence: (String) -> Unit) {
+fun ResidencesMockup(
+    workers: List<Worker>,
+    residences: List<String> = workers.map { it.residence }.distinct(),
+    demo: Boolean = true,
+    onResidence: (String) -> Unit,
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Estancias", "Dirección · Solo consulta", "Dirección")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -100,24 +109,27 @@ fun ResidencesMockup(workers: List<Worker>, onResidence: (String) -> Unit) {
                 color = Muted,
                 fontSize = 11.sp,
             )
-            workers
-                .map { it.residence }
-                .distinct()
-                .forEach { residence ->
+            residences.forEach { residence ->
                     ResidenceCard(
                         residence,
                         workers.filter { it.residence == residence },
                         { onResidence(residence) },
                     )
                 }
-            DemoNote("Solo consulta · Datos de demostración")
+            if (demo) DemoNote("Solo consulta · Datos de demostración")
         }
     }
 }
 
 // Consulta de asistencia de una estancia
 @Composable
-fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String) -> Unit) {
+fun ReportMockup(
+    workers: List<Worker>,
+    residence: String,
+    residences: List<String> = workers.map { it.residence }.distinct(),
+    demo: Boolean = true,
+    onResidence: (String) -> Unit,
+) {
     val people = workers.filter { it.residence == residence && it.active }
     val present = people.count { it.entry != null }
     val late = people.count { it.entry != null && it.entry > it.start }
@@ -125,7 +137,7 @@ fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Consulta de asistencia", "Dirección · Solo consulta")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Choice("Estancia", residence, workers.map { it.residence }.distinct(), onResidence)
+            Choice("Estancia", residence, residences, onResidence)
             Column {
                 Text("Fecha", color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.height(5.dp))
@@ -214,11 +226,11 @@ fun ReportMockup(workers: List<Worker>, residence: String, onResidence: (String)
                 }
             }
             Text(
-                "'Sin salida' indica un registro incompleto, no una ausencia. Esta demostración muestra únicamente el día de hoy.",
+                "'Sin salida' indica un registro incompleto, no una ausencia. El reporte muestra el día de hoy.",
                 color = Muted,
                 fontSize = 10.sp,
             )
-            DemoNote("Solo consulta · Datos de demostración")
+            if (demo) DemoNote("Solo consulta · Datos de demostración")
         }
     }
 }

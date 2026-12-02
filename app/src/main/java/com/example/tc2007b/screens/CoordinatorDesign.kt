@@ -48,6 +48,7 @@ fun CoordinatorMockup(
     onAttendance: () -> Unit,
     onStaff: () -> Unit,
     onLogout: () -> Unit,
+    demo: Boolean = true,
 ) {
     val people = workers.filter { it.residence == residence }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -115,7 +116,7 @@ fun CoordinatorMockup(
                     }
                 }
             }
-            DemoNote("Solo administras tu estancia · Datos de demostración")
+            if (demo) DemoNote("Solo administras tu estancia · Datos de demostración")
         }
     }
 }

@@ -1,0 +1,273 @@
+package com.example.tc2007b.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import com.example.tc2007b.model.AttendanceRecord
+import com.example.tc2007b.model.Worker
+import com.example.tc2007b.model.role
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+val positions = linkedMapOf(
+    "MAESTRA_TITULAR" to "Maestra titular",
+    "ASISTENTE" to "Asistente",
+    "COCINA" to "Cocina",
+    "LIMPIEZA" to "Limpieza",
+    "ADMINISTRATIVO" to "Administrativo",
+)
+
+val serviceZone: ZoneId = ZoneId.of("America/Monterrey")
+
+data class Option(val id: Int, val name: String)
+data class Shift(val id: Int, val name: String, val start: String, val end: String)
+
+data class AppSnapshot(
+    val residences: List<Option> = emptyList(),
+    val workers: List<Worker> = emptyList(),
+    val records: List<AttendanceRecord> = emptyList(),
+    val shifts: List<Shift> = emptyList(),
+    val rooms: List<Option> = emptyList(),
+    val queued: List<PendingChange> = emptyList(),
+    val hasData: Boolean = false,
+)
+
+class AppData(
+    context: Context,
+    private val dao: LocalDataDao = LocalData.open(context).dao(),
+) {
+    private val api = AppApi()
+    private val lock = Mutex()
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+
+    fun connected(): Boolean {
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }
+
+    fun connectionChanges() = callbackFlow {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { trySend(true) }
+            override fun onLost(network: Network) { trySend(connected()) }
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        trySend(connected())
+        awaitClose { connectivity.unregisterNetworkCallback(callback) }
+    }.distinctUntilChanged()
+
+    suspend fun login(server: String, email: String, password: String): ApiSession =
+        api.login(server, email, password)
+
+    suspend fun newAccount(session: ApiSession, name: String, email: String, password: String, profile: role, office: Int?) {
+        api.post(session, "/usuarios", json(
+            "nombre" to name, "correo" to email, "password" to password,
+            "rol" to if (profile == role.direccion) "DIRECCION" else "COORDINADORA",
+            "estancia_id" to office,
+        ))
+    }
+
+    suspend fun queueStaff(session: ApiSession, name: String, position: String) = lock.withLock {
+        val code = positions.entries.first { it.value == position }.key
+        val body = json("nombre" to name, "tipo" to code, "estancia_id" to session.residenceId)
+        val exists = dao.pending(session.owner).any {
+            it.kind == "personal" && JSONObject(it.contents).getString("nombre") == name
+        }
+        if (exists) throw ApiError(409, "Esta persona ya está pendiente de enviar.")
+        dao.add(PendingChange(owner = session.owner, kind = "personal", contents = body.toString()))
+    }
+
+    suspend fun queueAttendance(session: ApiSession, worker: Worker, entry: Boolean, shift: Shift, room: Int): AttendanceRecord =
+        lock.withLock {
+            check(worker.id > 0 && room > 0)
+            val date = LocalDate.now(serviceZone).toString()
+            val time = LocalTime.now(serviceZone).truncatedTo(ChronoUnit.SECONDS).toString()
+            val exists = dao.pending(session.owner).any {
+                it.kind == (if (entry) "entrada" else "salida") && JSONObject(it.contents).let { body ->
+                    body.getInt("id_personal") == worker.id && body.getString("fecha") == date && body.getInt("id_turno") == shift.id
+                }
+            }
+            if (exists) throw ApiError(409, "Este registro ya está pendiente de enviar.")
+            val status = if (time.take(5) > shift.start) "RETARDO" else "PRESENTE"
+            val body = json(
+                "id_personal" to worker.id, "id_turno" to shift.id, "id_sala" to room,
+                "fecha" to date, "hora" to time, "estatus" to status,
+            )
+            dao.add(PendingChange(owner = session.owner, kind = if (entry) "entrada" else "salida", contents = body.toString()))
+            AttendanceRecord(worker.id, worker.name, worker.type, time.take(5), entry, worker.residence)
+        }
+
+    suspend fun retry(session: ApiSession) = lock.withLock {
+        for (change in dao.pending(session.owner)) {
+            if (change.error.isNotEmpty()) dao.mark(session.owner, change.id, "")
+        }
+    }
+
+    suspend fun reconcile(session: ApiSession) = lock.withLock {
+        if (session.expired) throw ApiError(401, "La sesión venció.")
+        if (session.profile == role.coordinacion) upload(session)
+        val offices = if (session.profile == role.direccion) api.list(session, "/estancias")
+            else JSONArray().put(api.get(session, "/estancias/${session.residenceId}"))
+        val workers = if (session.profile == role.direccion) api.list(session, "/personal")
+            else api.list(session, "/personal/estancia/${session.residenceId}")
+        val day = LocalDate.now(serviceZone).toString()
+        val assignments = JSONArray()
+        val attendances = JSONArray()
+        for (office in offices.objects()) {
+            val id = office.getInt("id")
+            for (assignment in api.list(session, "/horarios/estancia/$id?fecha=$day").objects()) assignments.put(assignment)
+            for (attendance in api.list(session, "/asistencia/estancia/$id?fecha=$day").objects()) attendances.put(attendance)
+        }
+        val rooms = if (session.profile == role.coordinacion) api.list(session, "/sala/${session.residenceId}") else JSONArray()
+        val shifts = api.list(session, "/turnos")
+        val contents = json(
+            "date" to day, "offices" to offices, "workers" to workers, "assignments" to assignments,
+            "attendances" to attendances, "rooms" to rooms, "shifts" to shifts,
+        )
+        dao.saveCache(CachedData(session.owner, "datos", contents.toString()))
+    }
+
+    private suspend fun upload(session: ApiSession) {
+        for (change in dao.pending(session.owner)) {
+            if (change.error.isNotEmpty()) continue
+            val body = JSONObject(change.contents)
+            val result: JSONObject
+            try {
+                result = when (change.kind) {
+                    "personal" -> sendStaff(session, body)
+                    "entrada", "salida" -> sendAttendance(session, change.kind, body)
+                    else -> error("Registro local desconocido")
+                }
+            } catch (error: ApiError) {
+                if (error.status in listOf(401, 429) || error.status >= 500) throw error
+                dao.mark(session.owner, change.id, error.message.orEmpty())
+                continue
+            }
+            val contents = readCache(session)
+            val list = if (change.kind == "personal") "workers" else "attendances"
+            if (list == "workers" || result.text("fecha") == contents.text("date")) {
+                val previous = contents.optJSONArray(list)?.objects().orEmpty()
+                val next = previous.filter { it.optInt("id") != result.optInt("id") } + result
+                contents.put(list, JSONArray(next))
+                dao.saveCache(CachedData(session.owner, "datos", contents.toString()))
+            }
+            dao.remove(session.owner, change.id)
+        }
+    }
+
+    private suspend fun sendStaff(session: ApiSession, body: JSONObject): JSONObject {
+        try {
+            return api.post(session, "/personal", body)
+        } catch (error: ApiError) {
+            if (error.status != 409) throw error
+            val existing = api.list(session, "/personal/estancia/${session.residenceId}").objects().firstOrNull {
+                it.text("nombre") == body.text("nombre") && it.text("tipo") == body.text("tipo") &&
+                    it.text("estatus") == "ACTIVO"
+            }
+            return existing ?: throw error
+        }
+    }
+
+    private suspend fun sendAttendance(session: ApiSession, kind: String, body: JSONObject): JSONObject {
+        val date = body.getString("fecha")
+        val id = body.getInt("id_personal")
+        val shift = body.getInt("id_turno")
+        val room = body.getInt("id_sala")
+        val time = LocalTime.parse(body.getString("hora"))
+        suspend fun existing() = api.list(session, "/asistencia/estancia/${session.residenceId}?fecha=$date").objects()
+            .firstOrNull { it.getInt("id_personal") == id && it.getInt("id_turno") == shift }
+        if (kind == "entrada") {
+            try {
+                return api.post(session, "/asistencia", json(
+                    "id_personal" to id, "id_turno" to shift, "id_sala" to room, "fecha" to date,
+                    "hora_entrada" to time.toString(), "estatus" to body.getString("estatus"),
+                ))
+            } catch (error: ApiError) {
+                if (error.status != 409) throw error
+                val saved = existing() ?: throw error
+                if (saved.getInt("id_sala") != room || !sameTime(saved.text("hora_entrada"), time)) throw error
+                return saved
+            }
+        }
+        val saved = existing() ?: throw ApiError(409, "La salida necesita una entrada sincronizada.")
+        if (sameTime(saved.text("hora_salida"), time)) return saved
+        if (saved.text("hora_salida").isNotEmpty()) throw ApiError(409, "La salida ya fue registrada con otra hora.")
+        return api.put(session, "/asistencia/${saved.getInt("id")}/salida", json("hora_salida" to time.toString()))
+    }
+
+    private fun sameTime(value: String, time: LocalTime) = value.isNotEmpty() && LocalTime.parse(value) == time
+
+    private suspend fun readCache(session: ApiSession): JSONObject {
+        val value = dao.cached(session.owner, "datos")
+        return if (value == null) json("date" to LocalDate.now(serviceZone).toString()) else JSONObject(value)
+    }
+
+    suspend fun snapshot(session: ApiSession): AppSnapshot = lock.withLock {
+        val contents = readCache(session)
+        val currentDate = LocalDate.now(serviceZone).toString()
+        val today = contents.text("date") == currentDate
+        val offices = (contents.optJSONArray("offices")?.objects().orEmpty()).map { Option(it.getInt("id"), it.getString("nombre")) }
+        val shifts = (contents.optJSONArray("shifts")?.objects().orEmpty()).map {
+            Shift(it.getInt("id"), it.getString("nombre"), it.text("hora_inicio").take(5), it.text("hora_fin").take(5))
+        }
+        val rooms = (contents.optJSONArray("rooms")?.objects().orEmpty()).map { Option(it.getInt("id"), it.getString("nombre")) }
+        val assigned = if (today) contents.optJSONArray("assignments")?.objects().orEmpty() else emptyList()
+        val attendance = if (today) contents.optJSONArray("attendances")?.objects().orEmpty() else emptyList()
+        val pending = dao.pending(session.owner)
+        val workers = contents.optJSONArray("workers")?.objects().orEmpty().map { item ->
+            val id = item.getInt("id")
+            val officeId = item.getInt("estancia_id")
+            val scheduled = assigned.firstOrNull { it.optInt("id_personal") == id }
+            val record = attendance.lastOrNull { it.optInt("id_personal") == id }
+            Worker(
+                id, item.getString("nombre"), positions[item.text("tipo")] ?: item.text("tipo"),
+                offices.firstOrNull { it.id == officeId }?.name ?: "Estancia $officeId",
+                start = scheduled?.text("hora_inicio")?.take(5) ?: "—",
+                end = scheduled?.text("hora_fin")?.take(5) ?: "—",
+                entry = record?.text("hora_entrada")?.takeIf { it.isNotEmpty() }?.take(5),
+                exit = record?.text("hora_salida")?.takeIf { it.isNotEmpty() }?.take(5),
+                active = item.text("estatus") == "ACTIVO",
+                shiftId = record?.optInt("id_turno") ?: scheduled?.optInt("id_turno") ?: 0,
+                roomId = record?.optInt("id_sala") ?: scheduled?.optInt("id_sala") ?: 0,
+                absent = record != null && record.text("hora_entrada").isEmpty(),
+            )
+        }.toMutableList()
+        val records = mutableListOf<AttendanceRecord>()
+        for (worker in workers) {
+            worker.entry?.let { records.add(AttendanceRecord(worker.id, worker.name, worker.type, it, true, worker.residence)) }
+            worker.exit?.let { records.add(AttendanceRecord(worker.id, worker.name, worker.type, it, false, worker.residence)) }
+        }
+        for (change in pending.filter { it.error.isEmpty() }) {
+            val item = JSONObject(change.contents)
+            if (change.kind == "personal") {
+                val office = offices.firstOrNull { it.id == session.residenceId }?.name ?: "Estancia ${session.residenceId}"
+                if (workers.none { it.name == item.text("nombre") && it.residence == office }) {
+                    workers.add(Worker(-change.id, item.text("nombre"), positions[item.text("tipo")].orEmpty(), office, start = "—", end = "—"))
+                }
+            } else if (item.text("fecha") == currentDate) {
+                val index = workers.indexOfFirst { it.id == item.optInt("id_personal") }
+                if (index == -1) continue
+                val worker = workers[index]
+                val time = item.getString("hora").take(5)
+                val entry = change.kind == "entrada"
+                workers[index] = if (entry) worker.copy(entry = time, exit = null, shiftId = item.getInt("id_turno"), roomId = item.getInt("id_sala"))
+                    else worker.copy(exit = time)
+                records.add(AttendanceRecord(worker.id, worker.name, worker.type, time, entry, worker.residence))
+            }
+        }
+        AppSnapshot(offices, workers, records.distinct().sortedByDescending { it.time }, shifts, rooms, pending, contents.has("workers"))
+    }
+
+    suspend fun discard(session: ApiSession, id: Int) = lock.withLock { dao.remove(session.owner, id) }
+
+    suspend fun logout(session: ApiSession) = lock.withLock { dao.clearCache(session.owner, "datos") }
+}
