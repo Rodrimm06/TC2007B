@@ -33,6 +33,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.tc2007b.BuildConfig
 import com.example.tc2007b.components.BottomMenu
+import com.example.tc2007b.data.Account
 import com.example.tc2007b.data.ApiError
 import com.example.tc2007b.data.ApiSession
 import com.example.tc2007b.data.AppData
@@ -44,7 +45,9 @@ import com.example.tc2007b.model.Worker
 import com.example.tc2007b.model.getDemoRecords
 import com.example.tc2007b.model.getDemoWorkers
 import com.example.tc2007b.model.role
+import com.example.tc2007b.screens.AccountsScreen
 import com.example.tc2007b.screens.AddAccount
+import com.example.tc2007b.screens.AddResidence
 import com.example.tc2007b.screens.AddWorkerMockup
 import com.example.tc2007b.screens.AttendanceMockup
 import com.example.tc2007b.screens.ConfirmationMockup
@@ -96,6 +99,7 @@ fun SonrisasApp() {
     var loginError by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var accountError by remember { mutableStateOf("") }
+    var accounts by remember { mutableStateOf<List<Account>>(emptyList()) }
     var selectedResidence by rememberSaveable { mutableStateOf("") }
     var lastRecord by remember { mutableStateOf<AttendanceRecord?>(null) }
     val demoWorkers = remember { mutableStateListOf<Worker>().apply { addAll(getDemoWorkers()) } }
@@ -227,6 +231,26 @@ fun SonrisasApp() {
         }
     }
 
+    // Acciones que necesitan internet (bajas, eliminar, estancias). Al terminar se recargan los datos
+    fun act(active: ApiSession, onError: (String) -> Unit = { notice = it }, action: suspend () -> String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val done = action()
+                Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
+                refresh(active)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (error is ApiError && error.status == 401) closeSession(active, message(error))
+                else onError(message(error))
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     LaunchedEffect(session) {
         val active = session ?: return@LaunchedEffect
         data.connectionChanges().collect { connected ->
@@ -260,6 +284,8 @@ fun SonrisasApp() {
         else -> ""
     }
     val accountRoute = "add_account"
+    val accountsRoute = "accounts"
+    val residenceRoute = "add_residence"
     val pendingRoute = "pending_sync"
 
     if (confirmLogout) {
@@ -406,13 +432,57 @@ fun SonrisasApp() {
                 else {
                     val id = entry.arguments?.getInt("id")
                     WorkerDetail(workers.firstOrNull { it.id == id && it.residence == ownResidence },
-                        onBack = { nav.popBackStack() }, demo = demo)
+                        onBack = { nav.popBackStack() }, demo = demo, busy = busy, online = online,
+                        onDismiss = if (session == null || id == null) null else { date ->
+                            act(session) {
+                                data.dismissWorker(session, id, date)
+                                "Baja registrada con fecha $date."
+                            }
+                        },
+                        onDelete = if (session == null || id == null) null else {
+                            {
+                                act(session) {
+                                    data.deleteWorker(session, id)
+                                    nav.popBackStack()
+                                    "Persona eliminada."
+                                }
+                            }
+                        })
                 }
             }
             composable(ScreenNames.Attendance.route) {
                 if (profile != role.coordinacion) noAccess(::toLogin)
                 else AttendanceMockup(ownResidence, workers, onBack = { nav.popBackStack() }, demo = demo,
-                    busy = busy, shifts = snapshot.shifts, rooms = snapshot.rooms) { worker, isEntry, shift, room ->
+                    busy = busy, shifts = snapshot.shifts, rooms = snapshot.rooms,
+                    onAllEntries = if (session == null) null else { shift, room ->
+                        if (!busy) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    // Quien ya tiene horario hoy usa su turno y su sala; los demás, los elegidos
+                                    val items = workers.filter {
+                                        it.residence == ownResidence && it.active && it.id > 0 && it.entry == null && !it.absent
+                                    }.map { worker ->
+                                        Triple(
+                                            worker,
+                                            snapshot.shifts.firstOrNull { it.id == worker.shiftId } ?: shift,
+                                            if (snapshot.rooms.any { it.id == worker.roomId }) worker.roomId else room,
+                                        )
+                                    }
+                                    val saved = data.queueEntryForAll(session, items)
+                                    snapshot = data.snapshot(session)
+                                    Toast.makeText(context, "Entrada registrada para $saved persona(s).", Toast.LENGTH_SHORT).show()
+                                    refresh(session)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    notice = message(error)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    }) { worker, isEntry, shift, room ->
                     if (session == null) {
                         val index = demoWorkers.indexOfFirst { it.id == worker.id }
                         if (index >= 0) {
@@ -465,11 +535,25 @@ fun SonrisasApp() {
                     nav.navigate(ScreenNames.Reports.route)
                 }, onLogout = ::logout, residences = offices, onAddAccount = if (session == null) null else {
                     { accountError = ""; nav.navigate(accountRoute) }
-                }, demo = demo)
+                }, demo = demo, onAccounts = if (session == null) null else {
+                    { accountError = ""; nav.navigate(accountsRoute) }
+                })
             }
             composable(ScreenNames.Residences.route) {
                 if (!direction) noAccess(::toLogin)
-                else ResidencesMockup(workers, offices, demo) {
+                else ResidencesMockup(workers, offices, demo,
+                    onAdd = if (session == null) null else {
+                        { accountError = ""; nav.navigate(residenceRoute) }
+                    },
+                    onDelete = if (session == null) null else { name ->
+                        val office = snapshot.residences.firstOrNull { it.name == name }
+                        if (office != null) act(session) {
+                            data.deleteResidence(session, office.id)
+                            "Estancia eliminada."
+                        }
+                    },
+                    busy = busy,
+                ) {
                     selectedResidence = it
                     nav.navigate(ScreenNames.Reports.route)
                 }
@@ -499,6 +583,40 @@ fun SonrisasApp() {
                             } finally {
                                 busy = false
                             }
+                        }
+                    }
+                }
+            }
+            composable(residenceRoute) {
+                if (session == null || !direction) noAccess(::toLogin)
+                else AddResidence(busy, online, accountError, onBack = { nav.popBackStack() }) { officeName, location, room, minimum ->
+                    accountError = ""
+                    act(session, onError = { accountError = it }) {
+                        data.newResidence(session, officeName, location, room, minimum)
+                        nav.popBackStack()
+                        "Estancia registrada."
+                    }
+                }
+            }
+            composable(accountsRoute) {
+                if (session == null || !direction) noAccess(::toLogin)
+                else {
+                    LaunchedEffect(session) {
+                        try {
+                            accounts = data.accounts(session)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            accountError = message(error)
+                        }
+                    }
+                    AccountsScreen(accounts, snapshot.residences, session.id, busy, online, accountError,
+                        onBack = { nav.popBackStack() }) { account ->
+                        accountError = ""
+                        act(session, onError = { accountError = it }) {
+                            val deleted = data.deleteAccount(session, account.id)
+                            accounts = data.accounts(session)
+                            if (deleted) "Cuenta eliminada." else "Se quitó el acceso. Su historial se conserva."
                         }
                     }
                 }

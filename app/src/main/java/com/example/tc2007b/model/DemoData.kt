@@ -22,6 +22,8 @@ data class Worker(
     val roomId: Int = 0,
     // Tiene una falta registrada hoy (registro sin hora de entrada)
     val absent: Boolean = false,
+    // Fecha de baja (AAAA-MM-DD) si su estatus ya no es activo
+    val leaveDate: String = "",
 )
 
 // Registro de una entrada o una salida

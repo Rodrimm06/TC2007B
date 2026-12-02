@@ -310,7 +310,7 @@ def usuario_actual(cred = Depends(esquema)):
     cur = conn.cursor()
 
     cur.execute(
-        "SELECT id, rol, estancia_id FROM usuario WHERE id = %s",
+        "SELECT id, rol, estancia_id FROM usuario WHERE id = %s AND password_hash IS NOT NULL",
         (id_usuario,)
     )
 
@@ -382,6 +382,40 @@ def registrar_usuario(request: Request, n: usuario, u = Depends(requiere_rol("DI
 	conn.close()
 	return nuevo
 
+# Metodo GET de usuarios (solo Direccion, nunca regresa la contrasena)
+@app.get("/usuarios")
+def ver_usuarios(u = Depends(requiere_rol("DIRECCION"))):
+	conn = conectar()
+	cur = conn.cursor()
+	cur.execute("SELECT id, estancia_id, nombre, correo, rol, password_hash IS NOT NULL AS con_acceso FROM usuario ORDER BY rol, nombre")
+	usuarios = cur.fetchall()
+	conn.close()
+	return usuarios
+
+# Metodo DELETE de usuarios (solo Direccion)
+# Si la cuenta ya registro asistencias o incidencias no se borra para no perder quien capturo cada dato (RF-09):
+# se le quita el acceso y se conserva el historial
+@app.delete("/usuarios/{usuario_id}")
+def eliminar_usuario(usuario_id: IdRuta, u = Depends(requiere_rol("DIRECCION"))):
+	if usuario_id == u["id"]:
+		raise HTTPException(status_code=409, detail="No puedes eliminar tu propia cuenta")
+	conn = conectar()
+	cur = conn.cursor()
+	cur.execute("SELECT id FROM usuario WHERE id = %s", (usuario_id,))
+	if cur.fetchone() is None:
+		conn.close()
+		raise HTTPException(status_code=404, detail="Usuario no encontrado")
+	cur.execute("SELECT (SELECT COUNT(*) FROM asistencia WHERE id_encargado = %s) + (SELECT COUNT(*) FROM incidencia WHERE id_encargado = %s) AS registros", (usuario_id, usuario_id))
+	if cur.fetchone()["registros"] > 0:
+		cur.execute("UPDATE usuario SET password_hash = NULL WHERE id = %s", (usuario_id,))
+		conn.commit()
+		conn.close()
+		return {"id": usuario_id, "eliminado": False, "acceso_quitado": True}
+	cur.execute("DELETE FROM usuario WHERE id = %s", (usuario_id,))
+	conn.commit()
+	conn.close()
+	return {"id": usuario_id, "eliminado": True, "acceso_quitado": True}
+
 # Metodo GET de estancias
 @app.get("/estancias")
 def ver_estancias(u = Depends(requiere_rol("DIRECCION"))):
@@ -415,6 +449,27 @@ def registrar_estancia(e: estancia, u = Depends(requiere_rol("DIRECCION"))):
 	conn.commit()
 	conn.close()
 	return estancia
+
+# Metodo DELETE de estancias (solo Direccion)
+# Solo se puede si ya no tiene personal ni cuentas, para no dejar registros sin estancia
+@app.delete("/estancias/{estancia_id}")
+def eliminar_estancia(estancia_id: IdRuta, u = Depends(requiere_rol("DIRECCION"))):
+	conn = conectar()
+	cur = conn.cursor()
+	cur.execute("SELECT id FROM estancia WHERE id = %s", (estancia_id,))
+	if cur.fetchone() is None:
+		conn.close()
+		raise HTTPException(status_code=404, detail="Estancia no encontrada")
+	cur.execute("SELECT (SELECT COUNT(*) FROM personal WHERE estancia_id = %s) AS personal, (SELECT COUNT(*) FROM usuario WHERE estancia_id = %s) AS cuentas, (SELECT COUNT(*) FROM tarea WHERE id_estancia = %s) AS tareas", (estancia_id, estancia_id, estancia_id))
+	uso = cur.fetchone()
+	if uso["personal"] > 0 or uso["cuentas"] > 0 or uso["tareas"] > 0:
+		conn.close()
+		raise HTTPException(status_code=409, detail="La estancia todavía tiene personal o cuentas asignadas. Quítalos antes de eliminarla.")
+	cur.execute("DELETE FROM sala WHERE estancia_id = %s", (estancia_id,))
+	cur.execute("DELETE FROM estancia WHERE id = %s", (estancia_id,))
+	conn.commit()
+	conn.close()
+	return {"id": estancia_id, "eliminado": True}
 
 # Metodo GET de todo el personal
 @app.get("/personal")
@@ -734,6 +789,22 @@ def dar_de_baja(persona_id: IdRuta, b: Optional[baja] = None, u = Depends(requie
 	conn.commit()
 	conn.close()
 	return persona
+
+# Metodo DELETE de personal (para altas capturadas por error)
+# Si ya tiene asistencias, horarios o incidencias no se borra: se da de baja para conservar su historial
+@app.delete("/personal/{persona_id}")
+def eliminar_personal(persona_id: IdRuta, u = Depends(requiere_rol("COORDINADORA"))):
+	revisar_persona(u, persona_id)
+	conn = conectar()
+	cur = conn.cursor()
+	cur.execute("SELECT (SELECT COUNT(*) FROM asistencia WHERE id_personal = %s) + (SELECT COUNT(*) FROM horario WHERE id_personal = %s) + (SELECT COUNT(*) FROM incidencia WHERE id_personal = %s) + (SELECT COUNT(*) FROM tarea WHERE id_responsable = %s) AS registros", (persona_id, persona_id, persona_id, persona_id))
+	if cur.fetchone()["registros"] > 0:
+		conn.close()
+		raise HTTPException(status_code=409, detail="Esta persona ya tiene asistencias registradas. Dala de baja para conservar su historial.")
+	cur.execute("DELETE FROM personal WHERE id = %s", (persona_id,))
+	conn.commit()
+	conn.close()
+	return {"id": persona_id, "eliminado": True}
 
 # Calcula la cobertura de cada sala por turno en un dia (de una estancia o de todas)
 # Cruza horario (lo programado) con asistencia (lo registrado), solo cuenta personal ACTIVO

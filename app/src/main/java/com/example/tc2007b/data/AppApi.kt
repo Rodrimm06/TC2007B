@@ -80,6 +80,9 @@ class AppApi {
     suspend fun put(session: ApiSession, path: String, body: JSONObject): JSONObject =
         JSONObject(request(session.server, session.token, path, "PUT", body))
 
+    suspend fun delete(session: ApiSession, path: String): JSONObject =
+        JSONObject(request(session.server, session.token, path, "DELETE", null))
+
     private suspend fun request(
         server: String,
         token: String?,
@@ -106,7 +109,8 @@ class AppApi {
                     401 -> if (token == null) "Correo o contraseña incorrectos." else "La sesión venció."
                     403 -> "Tu perfil no tiene permiso para realizar esta acción."
                     404 -> "El registro no está disponible en el servidor."
-                    409 -> "Ya existe un registro que entra en conflicto."
+                    // En un conflicto la API explica qué pasó (por ejemplo, por qué no se puede eliminar)
+                    409 -> conflictDetail(connection) ?: "Ya existe un registro que entra en conflicto."
                     422 -> "Revisa los datos capturados."
                     429 -> "Hubo demasiados intentos. Intenta más tarde."
                     else -> "El servidor no pudo completar la operación ($status)."
@@ -117,5 +121,12 @@ class AppApi {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun conflictDetail(connection: HttpURLConnection): String? = try {
+        val text = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        (JSONObject(text).opt("detail") as? String)?.takeIf { it.isNotBlank() && it.length <= 200 }
+    } catch (_: Exception) {
+        null
     }
 }

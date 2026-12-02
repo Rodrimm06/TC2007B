@@ -23,8 +23,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +77,8 @@ fun AttendanceMockup(
     busy: Boolean = false,
     shifts: List<Shift> = emptyList(),
     rooms: List<Option> = emptyList(),
+    // RF-04: entrada de todos los que aún no la tienen, con el turno y sala para quien no tiene horario
+    onAllEntries: ((Shift, Int) -> Unit)? = null,
     onRegister: (Worker, Boolean, Shift?, Int) -> Unit,
 ) {
     val people = workers.filter { it.residence == residence && it.active && (demo || it.id > 0) }
@@ -89,6 +94,10 @@ fun AttendanceMockup(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(today, color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 Pill("◷ $clock h", PaleTeal, Teal)
+            }
+            val withoutEntry = people.filter { it.entry == null && !it.absent }
+            if (onAllEntries != null && withoutEntry.isNotEmpty()) {
+                AllEntriesCard(withoutEntry, shifts, rooms, busy, onAllEntries)
             }
             if (people.isEmpty())
                 Text("No hay personal activo para registrar.", color = Muted, fontSize = 12.sp)
@@ -227,6 +236,69 @@ fun AttendanceMockup(
             }
             if (demo) DemoNote()
         }
+    }
+}
+
+// Tarjeta para registrar la entrada de todo el personal que todavía no la tiene
+@Composable
+private fun AllEntriesCard(
+    people: List<Worker>,
+    shifts: List<Shift>,
+    rooms: List<Option>,
+    busy: Boolean,
+    onConfirm: (Shift, Int) -> Unit,
+) {
+    var shiftId by rememberSaveable { mutableIntStateOf(0) }
+    var roomId by rememberSaveable { mutableIntStateOf(0) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val shift = shifts.firstOrNull { it.id == shiftId } ?: shifts.firstOrNull()
+    val room = rooms.firstOrNull { it.id == roomId } ?: rooms.firstOrNull()
+    val needsChoice = people.any { worker -> shifts.none { it.id == worker.shiftId } || rooms.none { it.id == worker.roomId } }
+    Column(
+        Modifier.fillMaxWidth().background(PaleBlue, Shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Entrada de todos", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "${people.size} persona(s) todavía no tienen entrada hoy. Se registra a la hora actual; " +
+                "quien llegue después de su turno queda con retardo.",
+            color = Muted,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+        if (needsChoice) {
+            Choice("Turno (para quien no tiene horario)", shift?.name ?: "Seleccionar", shifts.map { it.name }) { value ->
+                shiftId = shifts.first { it.name == value }.id
+            }
+            Choice("Sala (para quien no tiene horario)", room?.name ?: "Seleccionar", rooms.map { it.name }) { value ->
+                roomId = rooms.first { it.name == value }.id
+            }
+        }
+        if (shifts.isEmpty() || rooms.isEmpty()) {
+            Text("Conéctate para cargar los turnos y salas.", color = Muted, fontSize = 11.sp)
+        }
+        PrimaryButton(
+            "Registrar entrada de todos (${people.size})",
+            { confirm = true },
+            Icons.Default.Groups,
+            enabled = !busy && shift != null && room != null,
+        )
+    }
+    if (confirm && shift != null && room != null) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Registrar entrada de todos") },
+            text = {
+                Text(
+                    "Se registrará la entrada de ${people.size} persona(s) a las $clock: " +
+                        people.joinToString(", ") { it.name } + "."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirm = false; onConfirm(shift, room.id) }) { Text("Registrar") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
     }
 }
 
