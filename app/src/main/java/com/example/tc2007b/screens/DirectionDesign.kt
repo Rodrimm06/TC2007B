@@ -16,9 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.components.PrimaryButton
 import com.example.tc2007b.components.SecondaryButton
 import com.example.tc2007b.components.PercentCard
 import com.example.tc2007b.components.Pill
@@ -59,6 +63,7 @@ fun DirectionMockup(
     residences: List<String> = workers.map { it.residence }.distinct(),
     onAddAccount: (() -> Unit)? = null,
     demo: Boolean = true,
+    onAccounts: (() -> Unit)? = null,
 ) {
     var filter by rememberSaveable { mutableStateOf("Todas las estancias") }
     val shown =
@@ -77,6 +82,7 @@ fun DirectionMockup(
             }
             Choice("Estancia", filter, listOf("Todas las estancias") + residences) { filter = it }
             if (onAddAccount != null) SecondaryButton("Registrar usuario", onAddAccount)
+            if (onAccounts != null) SecondaryButton("Ver y eliminar usuarios", onAccounts)
             PercentCard(shown, "Asistencia general de hoy", general = true)
             Text("Por estancia", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             residences
@@ -99,25 +105,48 @@ fun ResidencesMockup(
     workers: List<Worker>,
     residences: List<String> = workers.map { it.residence }.distinct(),
     demo: Boolean = true,
+    onAdd: (() -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null,
+    busy: Boolean = false,
     onResidence: (String) -> Unit,
 ) {
+    var remove by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        ScreenHeader("Estancias", "Dirección · Solo consulta", "Dirección")
+        ScreenHeader("Estancias", if (onAdd == null) "Dirección · Solo consulta" else "Dirección", "Dirección")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "Selecciona una estancia para consultar su asistencia.",
                 color = Muted,
                 fontSize = 11.sp,
             )
+            if (onAdd != null) PrimaryButton("Nueva estancia", onAdd, Icons.Default.Add, enabled = !busy)
             residences.forEach { residence ->
                     ResidenceCard(
                         residence,
                         workers.filter { it.residence == residence },
                         { onResidence(residence) },
                     )
+                    if (onDelete != null) {
+                        TextButton(onClick = { remove = residence }, enabled = !busy) { Text("Eliminar $residence") }
+                    }
                 }
             if (demo) DemoNote("Solo consulta · Datos de demostración")
         }
+    }
+    if (remove.isNotEmpty() && onDelete != null) {
+        val name = remove
+        AlertDialog(
+            onDismissRequest = { remove = "" },
+            title = { Text("Eliminar estancia") },
+            text = {
+                Text(
+                    "Se eliminará $name con sus salas. Solo se puede si ya no tiene personal ni cuentas asignadas. " +
+                        "Esta acción no se puede deshacer."
+                )
+            },
+            confirmButton = { TextButton(onClick = { remove = ""; onDelete(name) }) { Text("Eliminar") } },
+            dismissButton = { TextButton(onClick = { remove = "" }) { Text("Cancelar") } },
+        )
     }
 }
 

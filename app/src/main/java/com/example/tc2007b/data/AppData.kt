@@ -30,6 +30,7 @@ val positions = linkedMapOf(
 val serviceZone: ZoneId = ZoneId.of("America/Monterrey")
 
 data class Option(val id: Int, val name: String)
+data class Account(val id: Int, val name: String, val email: String, val direction: Boolean, val officeId: Int, val access: Boolean)
 data class Shift(val id: Int, val name: String, val start: String, val end: String)
 
 data class AppSnapshot(
@@ -105,6 +106,53 @@ class AppData(
             dao.add(PendingChange(owner = session.owner, kind = if (entry) "entrada" else "salida", contents = body.toString()))
             AttendanceRecord(worker.id, worker.name, worker.type, time.take(5), entry, worker.residence)
         }
+
+    // RF-04: entrada de todo el personal que todavía no la tiene. Cada registro entra a la cola
+    // local igual que uno individual, así también funciona sin internet (RF-08)
+    suspend fun queueEntryForAll(session: ApiSession, items: List<Triple<Worker, Shift, Int>>): Int {
+        var saved = 0
+        for ((worker, shift, room) in items) {
+            try {
+                queueAttendance(session, worker, true, shift, room)
+                saved++
+            } catch (error: ApiError) {
+                if (error.status != 409) throw error
+            }
+        }
+        return saved
+    }
+
+    // Baja del personal: cambia su estatus y guarda la fecha de baja (fecha_baja en la base)
+    suspend fun dismissWorker(session: ApiSession, id: Int, date: String) {
+        api.put(session, "/personal/$id/baja", json("fecha_baja" to date))
+    }
+
+    // Solo para altas capturadas por error: la API no deja borrar a alguien con historial
+    suspend fun deleteWorker(session: ApiSession, id: Int) {
+        api.delete(session, "/personal/$id")
+    }
+
+    suspend fun accounts(session: ApiSession): List<Account> =
+        api.list(session, "/usuarios").objects().map {
+            Account(
+                it.getInt("id"), it.text("nombre"), it.text("correo"), it.text("rol") == "DIRECCION",
+                it.optInt("estancia_id"), it.optBoolean("con_acceso", true),
+            )
+        }
+
+    // Regresa true si la cuenta se borró y false si solo se le quitó el acceso (tenía registros)
+    suspend fun deleteAccount(session: ApiSession, id: Int): Boolean =
+        api.delete(session, "/usuarios/$id").optBoolean("eliminado")
+
+    // Nueva estancia con su primera sala, para que la coordinadora pueda registrar asistencia
+    suspend fun newResidence(session: ApiSession, name: String, location: String, room: String, minimum: Int) {
+        val office = api.post(session, "/estancias", json("nombre" to name, "ubicacion" to location))
+        api.post(session, "/sala", json("estancia_id" to office.getInt("id"), "nombre" to room, "personal_minimo" to minimum))
+    }
+
+    suspend fun deleteResidence(session: ApiSession, id: Int) {
+        api.delete(session, "/estancias/$id")
+    }
 
     suspend fun retry(session: ApiSession) = lock.withLock {
         for (change in dao.pending(session.owner)) {
@@ -239,6 +287,7 @@ class AppData(
                 shiftId = record?.optInt("id_turno") ?: scheduled?.optInt("id_turno") ?: 0,
                 roomId = record?.optInt("id_sala") ?: scheduled?.optInt("id_sala") ?: 0,
                 absent = record != null && record.text("hora_entrada").isEmpty(),
+                leaveDate = item.text("fecha_baja"),
             )
         }.toMutableList()
         val records = mutableListOf<AttendanceRecord>()
