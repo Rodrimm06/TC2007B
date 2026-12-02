@@ -100,6 +100,8 @@ CREATE TABLE asistencia(
     fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (id_personal) REFERENCES personal(id),
     FOREIGN KEY (id_encargado) REFERENCES usuario(id),
+    id_encargado_salida INT REFERENCES usuario(id),
+    fecha_registro_salida TIMESTAMPTZ,
     FOREIGN KEY (id_turno) REFERENCES turno(id),
     FOREIGN KEY (id_sala) REFERENCES sala(id),
     UNIQUE (id_personal, fecha, id_turno)

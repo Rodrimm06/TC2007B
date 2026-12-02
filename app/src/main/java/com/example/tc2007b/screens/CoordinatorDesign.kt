@@ -31,6 +31,7 @@ import com.example.tc2007b.components.PercentCard
 import com.example.tc2007b.components.PrimaryButton
 import com.example.tc2007b.components.ScreenHeader
 import com.example.tc2007b.components.SecondaryButton
+import com.example.tc2007b.data.Coverage
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.Worker
 import com.example.tc2007b.ui.theme.Ink
@@ -49,6 +50,8 @@ fun CoordinatorMockup(
     onStaff: () -> Unit,
     onLogout: () -> Unit,
     demo: Boolean = true,
+    coverage: List<Coverage>? = null,
+    onIncidents: (() -> Unit)? = null,
 ) {
     val people = workers.filter { it.residence == residence }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -59,9 +62,18 @@ fun CoordinatorMockup(
                 Spacer(Modifier.width(8.dp))
                 Text(today, color = Muted, fontSize = 11.sp)
             }
+            if (onIncidents != null) {
+                val alerts = coverage.orEmpty().filter { it.status == "INSUFICIENTE" }
+                if (alerts.isNotEmpty()) {
+                    CoverageList("Personal insuficiente", alerts)
+                } else if (coverage != null) {
+                    Text("Sin alertas de cobertura", color = Muted, fontSize = 12.sp)
+                }
+            }
             PercentCard(people, "Asistencia de hoy")
             PrimaryButton("Registrar asistencia", onAttendance, Icons.Default.EventAvailable)
             SecondaryButton("Ver personal", onStaff, Icons.Default.PeopleOutline)
+            if (onIncidents != null) SecondaryButton("Faltas e incidencias", onIncidents)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Registros recientes",

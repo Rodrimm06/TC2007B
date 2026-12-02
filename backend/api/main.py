@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, Request, Path as RutaParam
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, StringConstraints
 import psycopg2
+from contextlib import asynccontextmanager, closing
 from psycopg2.extras import RealDictCursor
 from typing import Optional, Literal, Annotated
 import ipaddress
@@ -26,7 +27,19 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 # Swagger y OpenAPI apagados por defecto. Se encienden con HABILITAR_DOCS=1 solo cuando se corre ZAP
 DOCS = os.getenv("HABILITAR_DOCS", "0").lower() in ("1", "true")
-app = FastAPI(docs_url="/docs" if DOCS else None, redoc_url=None, openapi_url="/openapi.json" if DOCS else None)
+@asynccontextmanager
+async def inicio(app):
+	# Agrega los datos de captura también cuando ya existe el volumen de PostgreSQL.
+	with closing(conectar()) as conn, conn, conn.cursor() as cur:
+		cur.execute("""
+			ALTER TABLE asistencia
+			ADD COLUMN IF NOT EXISTS id_encargado_salida INT REFERENCES usuario(id),
+			ADD COLUMN IF NOT EXISTS fecha_registro_salida TIMESTAMPTZ
+		""")
+	yield
+
+
+app = FastAPI(docs_url="/docs" if DOCS else None, redoc_url=None, openapi_url="/openapi.json" if DOCS else None, lifespan=inicio)
 
 # Redes desde las que se confia en el proxy (red de Docker). Se pueden cambiar con PROXIES_CONFIABLES
 REDES_CONFIABLES = [ipaddress.ip_network(r.strip()) for r in os.getenv("PROXIES_CONFIABLES", "172.16.0.0/12").split(",") if r.strip()]
@@ -188,6 +201,8 @@ class incidencia(BaseModel):
 	tipo: TipoIncidencia
 	motivo: Texto
 	fecha: date
+	id_turno: Optional[Id] = None
+	id_sala: Optional[Id] = None
 
 
 # Modelo para registrar la salida (si no se manda hora se usa la actual)
@@ -401,11 +416,14 @@ def eliminar_usuario(usuario_id: IdRuta, u = Depends(requiere_rol("DIRECCION")))
 		raise HTTPException(status_code=409, detail="No puedes eliminar tu propia cuenta")
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("SELECT id FROM usuario WHERE id = %s", (usuario_id,))
+	cur.execute("SELECT id FROM usuario WHERE id = %s FOR UPDATE", (usuario_id,))
 	if cur.fetchone() is None:
 		conn.close()
 		raise HTTPException(status_code=404, detail="Usuario no encontrado")
-	cur.execute("SELECT (SELECT COUNT(*) FROM asistencia WHERE id_encargado = %s) + (SELECT COUNT(*) FROM incidencia WHERE id_encargado = %s) AS registros", (usuario_id, usuario_id))
+	cur.execute("""
+		SELECT (SELECT COUNT(*) FROM asistencia WHERE id_encargado = %s OR id_encargado_salida = %s)
+			+ (SELECT COUNT(*) FROM incidencia WHERE id_encargado = %s) AS registros
+	""", (usuario_id, usuario_id, usuario_id))
 	if cur.fetchone()["registros"] > 0:
 		cur.execute("UPDATE usuario SET password_hash = NULL WHERE id = %s", (usuario_id,))
 		conn.commit()
@@ -645,7 +663,19 @@ def ver_asistencia_estancia(estancia_id: IdRuta, fecha: date, u = Depends(requie
 	revisar_estancia(u, estancia_id)
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("SELECT a.*, p.nombre AS persona FROM asistencia a JOIN personal p ON p.id = a.id_personal WHERE p.estancia_id = %s AND a.fecha = %s ORDER BY p.nombre", (estancia_id, fecha))
+	cur.execute("""
+		SELECT a.*, p.nombre AS persona, t.nombre AS turno,
+			e.nombre AS encargado_entrada, s.nombre AS encargado_salida,
+			(a.fecha_registro AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'America/Monterrey' AS captura_entrada,
+			a.fecha_registro_salida AT TIME ZONE 'America/Monterrey' AS captura_salida
+		FROM asistencia a
+		JOIN personal p ON p.id = a.id_personal
+		JOIN turno t ON t.id = a.id_turno
+		JOIN usuario e ON e.id = a.id_encargado
+		LEFT JOIN usuario s ON s.id = a.id_encargado_salida
+		WHERE p.estancia_id = %s AND a.fecha = %s
+		ORDER BY p.nombre, t.hora_inicio, a.id
+	""", (estancia_id, fecha))
 	asistencias = cur.fetchall()
 	conn.close()
 	return asistencias
@@ -658,7 +688,13 @@ def registrar_asistencia(a: asistencia, u = Depends(requiere_rol("COORDINADORA")
 	revisar_personal_activo(a.id_personal)
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("INSERT INTO asistencia (id_personal, id_encargado, id_turno, id_sala, fecha, hora_entrada, hora_salida, estatus) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *", (a.id_personal, u["id"], a.id_turno, a.id_sala, a.fecha, a.hora_entrada, a.hora_salida, a.estatus))
+	cur.execute("""
+		INSERT INTO asistencia (id_personal, id_encargado, id_turno, id_sala, fecha, hora_entrada,
+			hora_salida, estatus, id_encargado_salida, fecha_registro_salida)
+		VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN CURRENT_TIMESTAMP END)
+		RETURNING *
+	""", (a.id_personal, u["id"], a.id_turno, a.id_sala, a.fecha, a.hora_entrada,
+		a.hora_salida, a.estatus, u["id"] if a.hora_salida is not None else None, a.hora_salida is not None))
 	asistencia = cur.fetchone()
 	conn.commit()
 	conn.close()
@@ -689,13 +725,53 @@ def ver_incidencias_estancia(estancia_id: IdRuta, u = Depends(requiere_rol("COOR
 @app.post("/incidencias")
 def registrar_incidencia(i: incidencia, u = Depends(requiere_rol("COORDINADORA"))):
 	revisar_persona(u, i.id_personal)
-	conn = conectar()
-	cur = conn.cursor()
-	cur.execute("INSERT INTO incidencia (id_personal, id_encargado, tipo, motivo, fecha) VALUES (%s, %s, %s, %s, %s) RETURNING *", (i.id_personal, u["id"], i.tipo, i.motivo, i.fecha))
-	incidencia = cur.fetchone()
-	conn.commit()
-	conn.close()
-	return incidencia
+	if i.fecha > ahora().date():
+		raise HTTPException(status_code=422, detail="La fecha de la incidencia no puede ser futura")
+	if (i.id_turno is None) != (i.id_sala is None):
+		raise HTTPException(status_code=422, detail="Selecciona turno y sala para registrar la falta")
+	if i.id_sala is not None:
+		revisar_sala(u, i.id_sala)
+	with closing(conectar()) as conn, conn, conn.cursor() as cur:
+		cur.execute("SELECT fecha_alta, fecha_baja FROM personal WHERE id = %s FOR UPDATE", (i.id_personal,))
+		persona = cur.fetchone()
+		if persona is None:
+			raise HTTPException(status_code=404, detail="Personal no encontrado")
+		if (persona["fecha_alta"] and i.fecha < persona["fecha_alta"]) or (persona["fecha_baja"] and i.fecha > persona["fecha_baja"]):
+			raise HTTPException(status_code=422, detail="La persona no trabajaba en esa fecha")
+		cur.execute("""
+			SELECT * FROM incidencia WHERE id_personal = %s AND tipo = %s AND motivo = %s AND fecha = %s
+		""", (i.id_personal, i.tipo, i.motivo, i.fecha))
+		anterior = cur.fetchone()
+		if anterior is not None:
+			return anterior
+
+		if i.tipo == "FALTA":
+			cur.execute("""
+				SELECT 1 FROM asistencia WHERE id_personal = %s AND fecha = %s AND hora_entrada IS NOT NULL
+			""", (i.id_personal, i.fecha))
+			if cur.fetchone() is not None:
+				raise HTTPException(status_code=409, detail="La persona tiene una entrada registrada en esa fecha")
+			# La falta de la jornada cuenta en cada sala y turno que estaban programados.
+			cur.execute("SELECT id_turno, id_sala FROM horario WHERE id_personal = %s AND fecha = %s", (i.id_personal, i.fecha))
+			horarios = cur.fetchall()
+			if not horarios and i.id_turno is not None:
+				horarios = [{"id_turno": i.id_turno, "id_sala": i.id_sala}]
+			for h in horarios:
+				cur.execute("""
+					INSERT INTO asistencia (id_personal, id_encargado, id_turno, id_sala, fecha, estatus)
+					VALUES (%s, %s, %s, %s, %s, 'FALTA')
+					ON CONFLICT (id_personal, fecha, id_turno) DO UPDATE SET estatus = 'FALTA'
+					WHERE asistencia.hora_entrada IS NULL
+				""", (i.id_personal, u["id"], h["id_turno"], h["id_sala"], i.fecha))
+				if cur.rowcount == 0:
+					raise HTTPException(status_code=409, detail="La persona tiene una entrada registrada en esa fecha")
+
+		cur.execute("""
+			INSERT INTO incidencia (id_personal, id_encargado, tipo, motivo, fecha)
+			VALUES (%s, %s, %s, %s, %s) RETURNING *
+		""", (i.id_personal, u["id"], i.tipo, i.motivo, i.fecha))
+		return cur.fetchone()
+
 
 #----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 # Metodo PUT de salida de turno
@@ -704,7 +780,7 @@ def registrar_salida(asistencia_id: IdRuta, s: Optional[salida] = None, u = Depe
 	hora = s.hora_salida if s and s.hora_salida else ahora().time().replace(microsecond=0)
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("SELECT a.*, p.estancia_id FROM asistencia a JOIN personal p ON p.id = a.id_personal WHERE a.id = %s", (asistencia_id,))
+	cur.execute("SELECT a.*, p.estancia_id FROM asistencia a JOIN personal p ON p.id = a.id_personal WHERE a.id = %s FOR UPDATE OF a", (asistencia_id,))
 	a = cur.fetchone()
 	if a is None:
 		conn.close()
@@ -723,7 +799,10 @@ def registrar_salida(asistencia_id: IdRuta, s: Optional[salida] = None, u = Depe
 	if hora <= a["hora_entrada"]:
 		conn.close()
 		raise HTTPException(status_code=422, detail="La salida debe ser posterior a la entrada")
-	cur.execute("UPDATE asistencia SET hora_salida = %s WHERE id = %s RETURNING *", (hora, asistencia_id))
+	cur.execute("""
+		UPDATE asistencia SET hora_salida = %s, id_encargado_salida = %s,
+			fecha_registro_salida = CURRENT_TIMESTAMP WHERE id = %s RETURNING *
+	""", (hora, u["id"], asistencia_id))
 	asistencia = cur.fetchone()
 	conn.commit()
 	conn.close()
@@ -791,23 +870,29 @@ def dar_de_baja(persona_id: IdRuta, b: Optional[baja] = None, u = Depends(requie
 	return persona
 
 # Metodo DELETE de personal (para altas capturadas por error)
-# Si ya tiene asistencias, horarios o incidencias no se borra: se da de baja para conservar su historial
+# Las bajas, las asistencias, los horarios y las incidencias se conservan para el historial.
 @app.delete("/personal/{persona_id}")
 def eliminar_personal(persona_id: IdRuta, u = Depends(requiere_rol("COORDINADORA"))):
 	revisar_persona(u, persona_id)
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("SELECT (SELECT COUNT(*) FROM asistencia WHERE id_personal = %s) + (SELECT COUNT(*) FROM horario WHERE id_personal = %s) + (SELECT COUNT(*) FROM incidencia WHERE id_personal = %s) + (SELECT COUNT(*) FROM tarea WHERE id_responsable = %s) AS registros", (persona_id, persona_id, persona_id, persona_id))
+	cur.execute("""
+		SELECT (SELECT COUNT(*) FROM asistencia WHERE id_personal = %s)
+			+ (SELECT COUNT(*) FROM horario WHERE id_personal = %s)
+			+ (SELECT COUNT(*) FROM incidencia WHERE id_personal = %s)
+			+ (SELECT COUNT(*) FROM tarea WHERE id_responsable = %s)
+			+ (SELECT COUNT(*) FROM personal WHERE id = %s AND fecha_baja IS NOT NULL) AS registros
+	""", (persona_id, persona_id, persona_id, persona_id, persona_id))
 	if cur.fetchone()["registros"] > 0:
 		conn.close()
-		raise HTTPException(status_code=409, detail="Esta persona ya tiene asistencias registradas. Dala de baja para conservar su historial.")
+		raise HTTPException(status_code=409, detail="Esta persona ya forma parte del historial de la estancia.")
 	cur.execute("DELETE FROM personal WHERE id = %s", (persona_id,))
 	conn.commit()
 	conn.close()
 	return {"id": persona_id, "eliminado": True}
 
 # Calcula la cobertura de cada sala por turno en un dia (de una estancia o de todas)
-# Cruza horario (lo programado) con asistencia (lo registrado), solo cuenta personal ACTIVO
+# Cruza horario con asistencia. En fechas anteriores incluye a quienes aún trabajaban ese día.
 # Estados: COMPLETA (hay presentes suficientes), PENDIENTE (faltan pero aun alcanzan con los que no se reportan)
 # e INSUFICIENTE (ya no se llega al minimo, genera alerta). Los retardos cuentan como presentes
 def calcular_cobertura(cur, fecha, estancia_id=None):
@@ -820,13 +905,14 @@ def calcular_cobertura(cur, fecha, estancia_id=None):
 			COUNT(*) FILTER (WHERE a.id IS NULL) AS sin_reportar
 		FROM (SELECT * FROM horario WHERE fecha = %s) h
 		FULL OUTER JOIN (SELECT * FROM asistencia WHERE fecha = %s) a ON a.id_personal = h.id_personal AND a.id_turno = h.id_turno
-		JOIN personal p ON p.id = COALESCE(a.id_personal, h.id_personal) AND p.estatus = 'ACTIVO'
+		JOIN personal p ON p.id = COALESCE(a.id_personal, h.id_personal)
+			AND (p.estatus = 'ACTIVO' OR p.fecha_baja >= %s)
 		JOIN sala s ON s.id = COALESCE(a.id_sala, h.id_sala) AND s.estancia_id = p.estancia_id
 		JOIN turno t ON t.id = COALESCE(a.id_turno, h.id_turno)
 		WHERE (%s::int IS NULL OR s.estancia_id = %s)
 		GROUP BY s.id, s.estancia_id, s.nombre, s.min_personal, t.id, t.nombre, t.hora_inicio
 		ORDER BY s.nombre, t.hora_inicio
-	""", (fecha, fecha, estancia_id, estancia_id))
+	""", (fecha, fecha, fecha, estancia_id, estancia_id))
 	salas = cur.fetchall()
 	for s in salas:
 		# Si el dia ya paso, quien no se reporto cuenta como ausente
@@ -902,3 +988,45 @@ def ver_cobertura(fecha: Optional[date] = None, u = Depends(requiere_rol("DIRECC
 			"porcentaje": round(100 * presentes / programados) if programados else None
 		})
 	return {"fecha": fecha, "estancias_total": len(resumen), "estancias_completas": len([r for r in resumen if r["cobertura_completa"]]), "estancias_con_alerta": len([r for r in resumen if r["salas_con_alerta"] > 0]), "estancias": resumen}
+
+
+# Altas, bajas y ausentismo en los últimos 30 días hasta la fecha seleccionada (RF-10).
+@app.get("/reportes/estancia/{estancia_id}")
+def reporte_mensual(estancia_id: IdRuta, hasta: Optional[date] = None, u = Depends(requiere_rol("DIRECCION"))):
+	hoy = ahora().date()
+	hasta = hasta or hoy
+	if hasta > hoy or hasta < date(2000, 1, 1):
+		raise HTTPException(status_code=422, detail="La fecha final del reporte no es válida")
+	desde = hasta - timedelta(days=29)
+	with closing(conectar()) as conn, conn, conn.cursor() as cur:
+		cur.execute("SELECT id FROM estancia WHERE id = %s", (estancia_id,))
+		if cur.fetchone() is None:
+			raise HTTPException(status_code=404, detail="Estancia no encontrada")
+		cur.execute("""
+			SELECT nombre, fecha_alta, fecha_baja FROM personal
+			WHERE estancia_id = %s AND (fecha_alta BETWEEN %s AND %s OR fecha_baja BETWEEN %s AND %s)
+			ORDER BY nombre
+		""", (estancia_id, desde, hasta, desde, hasta))
+		personal = cur.fetchall()
+		cur.execute("""
+			SELECT p.nombre AS persona, f.fecha
+			FROM (
+				SELECT id_personal, fecha FROM asistencia WHERE estatus IN ('FALTA', 'AUSENTE')
+				UNION
+				SELECT id_personal, fecha FROM incidencia WHERE tipo = 'FALTA'
+				UNION
+				SELECT h.id_personal, h.fecha FROM horario h WHERE h.fecha < %s
+					AND NOT EXISTS (SELECT 1 FROM asistencia a WHERE a.id_personal = h.id_personal
+						AND a.fecha = h.fecha AND a.id_turno = h.id_turno)
+			) f JOIN personal p ON p.id = f.id_personal
+			WHERE p.estancia_id = %s AND f.fecha BETWEEN %s AND %s
+				AND (p.fecha_baja IS NULL OR f.fecha <= p.fecha_baja)
+			ORDER BY f.fecha DESC, p.nombre
+		""", (hoy, estancia_id, desde, hasta))
+		faltas = cur.fetchall()
+	return {
+		"desde": desde, "hasta": hasta,
+		"altas": [{"persona": p["nombre"], "fecha": p["fecha_alta"]} for p in personal if p["fecha_alta"] and desde <= p["fecha_alta"] <= hasta],
+		"bajas": [{"persona": p["nombre"], "fecha": p["fecha_baja"]} for p in personal if p["fecha_baja"] and desde <= p["fecha_baja"] <= hasta],
+		"faltas": faltas,
+	}

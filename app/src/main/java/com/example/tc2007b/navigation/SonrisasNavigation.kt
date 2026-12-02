@@ -38,7 +38,12 @@ import com.example.tc2007b.data.ApiError
 import com.example.tc2007b.data.ApiSession
 import com.example.tc2007b.data.AppData
 import com.example.tc2007b.data.AppSnapshot
+import com.example.tc2007b.data.Coverage
+import com.example.tc2007b.data.DayRecord
+import com.example.tc2007b.data.Incident
+import com.example.tc2007b.data.MonthReport
 import com.example.tc2007b.data.SessionStore
+import com.example.tc2007b.data.serviceZone
 import com.example.tc2007b.model.AttendanceRecord
 import com.example.tc2007b.model.User
 import com.example.tc2007b.model.Worker
@@ -53,6 +58,7 @@ import com.example.tc2007b.screens.AttendanceMockup
 import com.example.tc2007b.screens.ConfirmationMockup
 import com.example.tc2007b.screens.CoordinatorMockup
 import com.example.tc2007b.screens.DirectionMockup
+import com.example.tc2007b.screens.IncidentsScreen
 import com.example.tc2007b.screens.LoginMockup
 import com.example.tc2007b.screens.PendingScreen
 import com.example.tc2007b.screens.ReportMockup
@@ -69,6 +75,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.time.LocalDate
 
 // Regresa al inicio de sesión si el usuario no tiene acceso
 @Composable
@@ -287,6 +294,28 @@ fun SonrisasApp() {
     val accountsRoute = "accounts"
     val residenceRoute = "add_residence"
     val pendingRoute = "pending_sync"
+    val incidentsRoute = "incidents"
+
+    val currentDay = LocalDate.now(serviceZone)
+    var coverageDateText by rememberSaveable { mutableStateOf(currentDay.toString()) }
+    val coverageDay = if (direction) LocalDate.parse(coverageDateText) else currentDay
+    var coverageReload by remember { mutableStateOf(0) }
+    var coverage by remember(session, coverageDay) { mutableStateOf<List<Coverage>?>(null) }
+    LaunchedEffect(session, route, online, coverageDay, snapshot, coverageReload) {
+        if (session == null || !online ||
+            route !in listOf(ScreenNames.Coordinator.route, ScreenNames.Direction.route)) return@LaunchedEffect
+        try {
+            coverage = data.coverage(session, coverageDay)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is ApiError && error.status == 401) closeSession(session, message(error))
+            else {
+                coverage = null
+                if (!direction) notice = "No se pudo consultar la cobertura."
+            }
+        }
+    }
 
     if (confirmLogout) {
         AlertDialog(
@@ -393,7 +422,39 @@ fun SonrisasApp() {
                 if (profile != role.coordinacion) noAccess(::toLogin)
                 else CoordinatorMockup(name, ownResidence, workers, records,
                     onAttendance = { nav.navigate(ScreenNames.Attendance.route) },
-                    onStaff = { nav.navigate(ScreenNames.Staff.route) }, onLogout = ::logout, demo = demo)
+                    onStaff = { nav.navigate(ScreenNames.Staff.route) }, onLogout = ::logout, demo = demo,
+                    coverage = coverage,
+                    onIncidents = if (session == null) null else { { nav.navigate(incidentsRoute) } },
+                )
+            }
+            composable(incidentsRoute) {
+                if (session == null || profile != role.coordinacion) noAccess(::toLogin)
+                else {
+                    var items by remember(session) { mutableStateOf<List<Incident>?>(null) }
+                    var feedback by remember { mutableStateOf("") }
+                    var reload by remember { mutableStateOf(0) }
+                    LaunchedEffect(session, online, reload) {
+                        if (!online) return@LaunchedEffect
+                        try {
+                            items = data.incidents(session)
+                            feedback = ""
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (error is ApiError && error.status == 401) closeSession(session, message(error))
+                            else feedback = message(error)
+                        }
+                    }
+                    IncidentsScreen(ownResidence, workers, snapshot.shifts, snapshot.rooms, items, busy, online, feedback,
+                        onBack = { nav.popBackStack() }, onRetry = { reload++ },
+                    ) { worker, type, day, reason, shift, room ->
+                        act(session, onError = { feedback = it }) {
+                            data.saveIncident(session, worker, type, day, reason, shift, room)
+                            reload++
+                            "Registro guardado."
+                        }
+                    }
+                }
             }
             composable(ScreenNames.Staff.route) {
                 if (profile != role.coordinacion) noAccess(::toLogin)
@@ -537,7 +598,12 @@ fun SonrisasApp() {
                     { accountError = ""; nav.navigate(accountRoute) }
                 }, demo = demo, onAccounts = if (session == null) null else {
                     { accountError = ""; nav.navigate(accountsRoute) }
-                })
+                }, coverage = coverage, coverageDate = if (session == null) null else coverageDay,
+                    onCoverageDate = {
+                        coverageDateText = it.toString()
+                        coverageReload++
+                    },
+                )
             }
             composable(ScreenNames.Residences.route) {
                 if (!direction) noAccess(::toLogin)
@@ -559,9 +625,38 @@ fun SonrisasApp() {
                 }
             }
             composable(ScreenNames.Reports.route) {
-                if (!direction) noAccess(::toLogin)
-                else ReportMockup(workers, selectedResidence.takeIf { it in offices } ?: offices.firstOrNull().orEmpty(),
-                    offices, demo) { selectedResidence = it }
+                if (session == null || !direction) noAccess(::toLogin)
+                else {
+                    val office = snapshot.residences.firstOrNull { it.name == selectedResidence }
+                        ?: snapshot.residences.firstOrNull()
+                    var dateText by rememberSaveable { mutableStateOf(currentDay.toString()) }
+                    var monthly by rememberSaveable { mutableStateOf(false) }
+                    var reload by remember { mutableStateOf(0) }
+                    val date = LocalDate.parse(dateText)
+                    var daily by remember(session, office, date) { mutableStateOf<List<DayRecord>?>(null) }
+                    var month by remember(session, office, date) { mutableStateOf<MonthReport?>(null) }
+                    var feedback by remember(session, office, date, monthly) { mutableStateOf("") }
+                    LaunchedEffect(session, office, date, monthly, online, reload) {
+                        if (!online || office == null) return@LaunchedEffect
+                        feedback = "Consultando reporte…"
+                        try {
+                            if (monthly) month = data.monthlyReport(session, office.id, date)
+                            else daily = data.dailyReport(session, office.id, date)
+                            feedback = ""
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (error is ApiError && error.status == 401) closeSession(session, message(error))
+                            else feedback = message(error)
+                        }
+                    }
+                    ReportMockup(office?.name.orEmpty(), offices, date, monthly, daily, month,
+                        if (online) feedback else "Conéctate para actualizar el reporte.",
+                        onResidence = { selectedResidence = it },
+                        onDate = { dateText = it.toString(); reload++ },
+                        onMode = { monthly = !monthly },
+                    )
+                }
             }
             composable(accountRoute) {
                 if (session == null || !direction) noAccess(::toLogin)

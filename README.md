@@ -17,5 +17,6 @@ App de TC2007B para consultar personal y registrar asistencia en las estancias d
 5. Abre el repositorio en Android Studio, ejecuta `app` e inicia sesión con una cuenta de prueba del equipo. Si cambia el enlace del túnel, actualiza `apiBaseUrl` y vuelve a ejecutar la app.
 
 La base se crea con datos de prueba. Para pausar los servicios y conservar esos datos, usa `docker compose stop`.
+Al actualizar el backend, `docker compose up -d --build` conserva los datos y agrega los campos de auditoría que falten.
 
 Grafana abre en `http://127.0.0.1:3000`. Entra con el usuario `admin` y la contraseña de `.env`. Prometheus ya aparece como fuente de datos en **Explore**.

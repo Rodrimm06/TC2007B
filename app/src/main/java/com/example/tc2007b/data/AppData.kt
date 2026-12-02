@@ -33,6 +33,25 @@ data class Option(val id: Int, val name: String)
 data class Account(val id: Int, val name: String, val email: String, val direction: Boolean, val officeId: Int, val access: Boolean)
 data class Shift(val id: Int, val name: String, val start: String, val end: String)
 
+data class Coverage(val name: String, val shift: String, val status: String, val present: Int, val minimum: Int)
+data class Incident(val person: String, val type: String, val date: String, val reason: String)
+data class DayRecord(
+    val person: String,
+    val shift: String,
+    val status: String,
+    val entry: String,
+    val exit: String,
+    val entryCapture: String,
+    val exitCapture: String,
+)
+data class MonthReport(
+    val from: String,
+    val until: String,
+    val hires: List<String>,
+    val departures: List<String>,
+    val absences: List<String>,
+)
+
 data class AppSnapshot(
     val residences: List<Option> = emptyList(),
     val workers: List<Worker> = emptyList(),
@@ -152,6 +171,56 @@ class AppData(
 
     suspend fun deleteResidence(session: ApiSession, id: Int) {
         api.delete(session, "/estancias/$id")
+    }
+
+    suspend fun coverage(session: ApiSession, date: LocalDate): List<Coverage> {
+        if (session.profile == role.direccion) {
+            return api.get(session, "/cobertura?fecha=$date").getJSONArray("estancias").objects().map {
+                Coverage(it.getString("nombre"), "", it.getString("estado"), it.getInt("presentes"), 0)
+            }
+        }
+        return api.get(session, "/cobertura/estancia/${session.residenceId}?fecha=$date")
+            .getJSONArray("salas").objects().map {
+                Coverage(it.getString("sala"), it.getString("turno"), it.getString("estado"), it.getInt("presentes"), it.getInt("minimo"))
+            }
+    }
+
+    suspend fun incidents(session: ApiSession): List<Incident> =
+        api.list(session, "/incidencias/estancia/${session.residenceId}").objects().map {
+            Incident(it.getString("persona"), it.text("tipo"), it.text("fecha"), it.text("motivo"))
+        }
+
+    suspend fun saveIncident(
+        session: ApiSession, worker: Worker, type: String, date: LocalDate, reason: String, shift: Int?, room: Int?,
+    ) {
+        api.post(session, "/incidencias", json(
+            "id_personal" to worker.id, "tipo" to type, "fecha" to date.toString(), "motivo" to reason.trim(),
+            "id_turno" to shift, "id_sala" to room,
+        ))
+    }
+
+    suspend fun dailyReport(session: ApiSession, officeId: Int, date: LocalDate): List<DayRecord> =
+        api.list(session, "/asistencia/estancia/$officeId?fecha=$date").objects().map {
+            DayRecord(
+                it.getString("persona"), it.text("turno"), it.text("estatus"),
+                it.text("hora_entrada").take(5), it.text("hora_salida").take(5),
+                capture(it, "entrada"), capture(it, "salida"),
+            )
+        }
+
+    private fun capture(record: JSONObject, event: String): String {
+        val name = record.text("encargado_$event")
+        val time = record.text("captura_$event").replace('T', ' ').take(16)
+        if (name.isEmpty() || time.isEmpty()) return "Sin datos de captura"
+        return "$name · $time"
+    }
+
+    suspend fun monthlyReport(session: ApiSession, officeId: Int, date: LocalDate): MonthReport {
+        val report = api.get(session, "/reportes/estancia/$officeId?hasta=$date")
+        fun lines(key: String) = report.getJSONArray(key).objects().map {
+            "${it.getString("persona")} · ${it.getString("fecha")}"
+        }
+        return MonthReport(report.getString("desde"), report.getString("hasta"), lines("altas"), lines("bajas"), lines("faltas"))
     }
 
     suspend fun retry(session: ApiSession) = lock.withLock {
