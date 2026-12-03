@@ -144,7 +144,7 @@ fun SonrisasApp() {
     val records = if (demo) demoRecords else snapshot.records
     val offices = if (demo) workers.map { it.residence }.distinct() else snapshot.residences.map { it.name }
     val ownResidence = if (session == null) demoUser?.residence.orEmpty()
-        else snapshot.residences.firstOrNull { it.id == session.residenceId }?.name ?: "Estancia ${session.residenceId}"
+    else snapshot.residences.firstOrNull { it.id == session.residenceId }?.name ?: "Estancia ${session.residenceId}"
 
     fun goHome() {
         val destination = if (credentials?.profile == role.direccion || demoUser?.role == role.direccion)
@@ -324,7 +324,7 @@ fun SonrisasApp() {
             text = {
                 Text(
                     "${snapshot.queued.size} registro(s) siguen guardados en este teléfono porque no se han podido enviar. " +
-                        "Si cierras sesión no se pierden: se enviarán cuando vuelvas a entrar con internet."
+                            "Si cierras sesión no se pierden: se enviarán cuando vuelvas a entrar con internet."
                 )
             },
             confirmButton = { TextButton(onClick = { logout(force = true) }) { Text("Cerrar sesión") } },
@@ -337,26 +337,26 @@ fun SonrisasApp() {
         topBar = {
             // Deja espacio para la barra de estado del teléfono antes del aviso de conexión
             Column(Modifier.fillMaxWidth().background(PaleBlue).statusBarsPadding()) {
-            if (session != null && route != ScreenNames.Login.route) {
-                val pending = snapshot.queued.size
-                Column(Modifier.fillMaxWidth().background(PaleBlue).padding(horizontal = 12.dp)) {
-                    if (notice.isNotBlank() || !online || refreshing || pending > 0 || !snapshot.hasData) {
-                        val status = when {
-                            !online -> "Sin conexión · datos del dispositivo"
-                            refreshing -> "Actualizando datos…"
-                            notice.isNotBlank() -> notice
-                            pending > 0 -> "$pending registro(s) por enviar"
-                            else -> "Carga los datos de tu estancia."
-                        }
-                        Text(status, Modifier.padding(top = 6.dp), fontSize = 11.sp, color = Ink)
-                        if (pending > 0 && route != pendingRoute) {
-                            TextButton(onClick = { nav.navigate(pendingRoute) }) { Text("Ver pendientes ($pending)") }
-                        } else if (online && !refreshing && (notice.isNotBlank() || !snapshot.hasData)) {
-                            TextButton(onClick = { scope.launch { refresh(session) } }) { Text("Actualizar") }
+                if (session != null && route != ScreenNames.Login.route) {
+                    val pending = snapshot.queued.size
+                    Column(Modifier.fillMaxWidth().background(PaleBlue).padding(horizontal = 12.dp)) {
+                        if (notice.isNotBlank() || !online || refreshing || pending > 0 || !snapshot.hasData) {
+                            val status = when {
+                                !online -> "Sin conexión · datos del dispositivo"
+                                refreshing -> "Actualizando datos…"
+                                notice.isNotBlank() -> notice
+                                pending > 0 -> "$pending registro(s) por enviar"
+                                else -> "Carga los datos de tu estancia."
+                            }
+                            Text(status, Modifier.padding(top = 6.dp), fontSize = 11.sp, color = Ink)
+                            if (pending > 0 && route != pendingRoute) {
+                                TextButton(onClick = { nav.navigate(pendingRoute) }) { Text("Ver pendientes ($pending)") }
+                            } else if (online && !refreshing && (notice.isNotBlank() || !snapshot.hasData)) {
+                                TextButton(onClick = { scope.launch { refresh(session) } }) { Text("Actualizar") }
+                            }
                         }
                     }
                 }
-            }
             }
         },
         bottomBar = {
@@ -464,7 +464,7 @@ fun SonrisasApp() {
             composable(ScreenNames.StaffAdd.route) {
                 if (profile != role.coordinacion) noAccess(::toLogin)
                 else AddWorkerMockup(ownResidence, onBack = { nav.popBackStack() }, demo = demo, busy = busy) {
-                    workerName, position ->
+                        workerName, position ->
                     if (session == null) {
                         val id = (demoWorkers.maxOfOrNull { it.id } ?: 0) + 1
                         demoWorkers.add(Worker(id, workerName, position, ownResidence))
@@ -582,7 +582,7 @@ fun SonrisasApp() {
                     } else {
                         val queued = !demo && snapshot.queued.any {
                             it.kind == (if (last.isEntry) "entrada" else "salida") &&
-                                org.json.JSONObject(it.contents).optInt("id_personal") == last.workerId
+                                    org.json.JSONObject(it.contents).optInt("id_personal") == last.workerId
                         }
                         ConfirmationMockup(last, workers, onAgain = { nav.popBackStack() }, onHome = ::goHome,
                             demo = demo, queued = queued)
@@ -635,12 +635,16 @@ fun SonrisasApp() {
                     val date = LocalDate.parse(dateText)
                     var daily by remember(session, office, date) { mutableStateOf<List<DayRecord>?>(null) }
                     var month by remember(session, office, date) { mutableStateOf<MonthReport?>(null) }
+                    var incidents by remember(session, office, date) { mutableStateOf<List<Incident>?>(null) }
                     var feedback by remember(session, office, date, monthly) { mutableStateOf("") }
                     LaunchedEffect(session, office, date, monthly, online, reload) {
                         if (!online || office == null) return@LaunchedEffect
                         feedback = "Consultando reporte…"
                         try {
-                            if (monthly) month = data.monthlyReport(session, office.id, date)
+                            if (monthly) {
+                                month = data.monthlyReport(session, office.id, date)
+                                incidents = data.incidents(session, office.id)
+                            }
                             else daily = data.dailyReport(session, office.id, date)
                             feedback = ""
                         } catch (error: CancellationException) {
@@ -650,7 +654,7 @@ fun SonrisasApp() {
                             else feedback = message(error)
                         }
                     }
-                    ReportMockup(office?.name.orEmpty(), offices, date, monthly, daily, month,
+                    ReportMockup(office?.name.orEmpty(), offices, date, monthly, daily, month, incidents,
                         if (online) feedback else "Conéctate para actualizar el reporte.",
                         onResidence = { selectedResidence = it },
                         onDate = { dateText = it.toString(); reload++ },
@@ -661,7 +665,7 @@ fun SonrisasApp() {
             composable(accountRoute) {
                 if (session == null || !direction) noAccess(::toLogin)
                 else AddAccount(snapshot.residences, busy, online, accountError, onBack = { nav.popBackStack() }) {
-                    accountName, email, password, accountProfile, office ->
+                        accountName, email, password, accountProfile, office ->
                     if (!busy) {
                         busy = true
                         accountError = ""

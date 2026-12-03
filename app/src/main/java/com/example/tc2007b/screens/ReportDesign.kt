@@ -160,6 +160,7 @@ fun ReportMockup(
     monthly: Boolean,
     daily: List<DayRecord>?,
     month: MonthReport?,
+    incidents: List<Incident>?,
     feedback: String,
     onResidence: (String) -> Unit,
     onDate: (LocalDate) -> Unit,
@@ -177,6 +178,11 @@ fun ReportMockup(
                 ReportSection("Altas", month.hires)
                 ReportSection("Bajas", month.departures)
                 ReportSection("Ausencias", month.absences)
+                // Solo las incidencias que caen dentro del periodo del reporte (las fechas son AAAA-MM-DD)
+                if (incidents != null) {
+                    val inPeriod = incidents.filter { it.date >= month.from && it.date <= month.until }
+                    ReportSection("Incidencias", inPeriod.map { "${it.person} · ${it.date} · ${it.type}\n${it.reason}" })
+                }
             }
             if (!monthly && daily != null) {
                 val present = daily.count { it.entry.isNotEmpty() && it.status !in listOf("FALTA", "AUSENTE") }

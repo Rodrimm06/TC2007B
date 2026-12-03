@@ -185,8 +185,8 @@ class AppData(
             }
     }
 
-    suspend fun incidents(session: ApiSession): List<Incident> =
-        api.list(session, "/incidencias/estancia/${session.residenceId}").objects().map {
+    suspend fun incidents(session: ApiSession, officeId: Int = session.residenceId): List<Incident> =
+        api.list(session, "/incidencias/estancia/$officeId").objects().map {
             Incident(it.getString("persona"), it.text("tipo"), it.text("fecha"), it.text("motivo"))
         }
 
@@ -233,9 +233,9 @@ class AppData(
         if (session.expired) throw ApiError(401, "La sesión venció.")
         if (session.profile == role.coordinacion) upload(session)
         val offices = if (session.profile == role.direccion) api.list(session, "/estancias")
-            else JSONArray().put(api.get(session, "/estancias/${session.residenceId}"))
+        else JSONArray().put(api.get(session, "/estancias/${session.residenceId}"))
         val workers = if (session.profile == role.direccion) api.list(session, "/personal")
-            else api.list(session, "/personal/estancia/${session.residenceId}")
+        else api.list(session, "/personal/estancia/${session.residenceId}")
         val day = LocalDate.now(serviceZone).toString()
         val assignments = JSONArray()
         val attendances = JSONArray()
@@ -288,7 +288,7 @@ class AppData(
             if (error.status != 409) throw error
             val existing = api.list(session, "/personal/estancia/${session.residenceId}").objects().firstOrNull {
                 it.text("nombre") == body.text("nombre") && it.text("tipo") == body.text("tipo") &&
-                    it.text("estatus") == "ACTIVO"
+                        it.text("estatus") == "ACTIVO"
             }
             return existing ?: throw error
         }
@@ -378,7 +378,7 @@ class AppData(
                 val time = item.getString("hora").take(5)
                 val entry = change.kind == "entrada"
                 workers[index] = if (entry) worker.copy(entry = time, exit = null, shiftId = item.getInt("id_turno"), roomId = item.getInt("id_sala"))
-                    else worker.copy(exit = time)
+                else worker.copy(exit = time)
                 records.add(AttendanceRecord(worker.id, worker.name, worker.type, time, entry, worker.residence))
             }
         }
