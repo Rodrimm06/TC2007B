@@ -19,11 +19,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PersonOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PersonOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Avatar
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.data.positions
 import com.example.tc2007b.components.Field
 import com.example.tc2007b.components.Pill
 import com.example.tc2007b.components.PrimaryButton
@@ -66,6 +71,7 @@ fun StaffMockup(
     workers: List<Worker>,
     onAdd: () -> Unit,
     onPerson: (Worker) -> Unit,
+    demo: Boolean = true,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var active by rememberSaveable { mutableStateOf(true) }
@@ -112,7 +118,7 @@ fun StaffMockup(
                 FilterChip(
                     selected = !active,
                     onClick = { active = false },
-                    label = { Text("Inactivo · ${people.count { !it.active }}", fontSize = 11.sp) },
+                    label = { Text("Terminado · ${people.count { !it.active }}", fontSize = 11.sp) },
                     colors =
                         FilterChipDefaults.filterChipColors(
                             selectedContainerColor = PaleTeal,
@@ -122,7 +128,7 @@ fun StaffMockup(
             }
             PrimaryButton("Agregar personal", onAdd, Icons.Default.Add)
             Text(
-                "PERSONAL ${if (active) "ACTIVO" else "INACTIVO"} · ${filtered.size} PERSONAS",
+                "PERSONAL ${if (active) "ACTIVO" else "TERMINADO"} · ${filtered.size} PERSONAS",
                 color = Muted,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -144,71 +150,40 @@ fun StaffMockup(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(worker.type, color = Muted, fontSize = 10.sp)
-                        Text("${worker.start}–${worker.end}", color = Muted, fontSize = 10.sp)
+                        if (worker.active) Text("${worker.start}–${worker.end}", color = Muted, fontSize = 10.sp)
+                        else if (worker.leaveDate.isNotEmpty()) Text("Baja: ${worker.leaveDate}", color = Muted, fontSize = 10.sp)
                     }
                     Pill(
-                        if (worker.active) "Activo" else "Inactivo",
+                        if (worker.active) "Activo" else "Terminado",
                         if (worker.active) Green else SoftGray,
                         if (worker.active) Color(0xFF237452) else Muted,
                     )
                 }
                 HorizontalDivider(color = Line)
             }
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
 
-// Formulario para agregar personal
+// Formulario para agregar personal (RF-02: solo nombre y tipo, RNF-11)
 @Composable
 fun AddWorkerMockup(
     residence: String,
     onBack: () -> Unit,
-    onSave: (String, String, String, String, String, String) -> Unit,
+    demo: Boolean = true,
+    busy: Boolean = false,
+    onSave: (String, String) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    var email by rememberSaveable { mutableStateOf("") }
-    var phone by rememberSaveable { mutableStateOf("") }
-    var type by rememberSaveable { mutableStateOf("Auxiliar educativa") }
-    var start by rememberSaveable { mutableStateOf("08:00") }
-    var end by rememberSaveable { mutableStateOf("16:00") }
+    var type by rememberSaveable { mutableStateOf(positions.values.first()) }
     var error by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Agregar personal", "Coordinadora · $residence", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "Completa los datos y el horario habitual. Todos los campos son obligatorios.",
-                color = Muted,
-                fontSize = 11.sp,
-            )
+            Text("Registra el nombre y el tipo de personal de la persona en tu estancia.", color = Muted, fontSize = 11.sp)
             Column { Field("Nombre completo", name, { name = it }) }
-            Column { Field("Correo electrónico", email, { email = it }, Icons.Default.MailOutline) }
-            Column { Field("Teléfono", phone, { phone = it }, Icons.Default.Phone) }
-            Choice(
-                "Puesto",
-                type,
-                listOf(
-                    "Auxiliar educativa",
-                    "Educadora",
-                    "Cocinera",
-                    "Limpieza",
-                    "Cuidador",
-                    "Guardia",
-                    "Encargada",
-                ),
-            ) {
-                type = it
-            }
-            Text("Horario asignado", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Field("Entrada", start, { start = it }, Icons.Default.Schedule)
-                }
-                Column(Modifier.weight(1f)) {
-                    Field("Salida", end, { end = it }, Icons.Default.Schedule)
-                }
-            }
-            Text("Formato de 24 horas · Lunes a viernes", color = Muted, fontSize = 10.sp)
+            Choice("Tipo de personal", type, positions.values.toList()) { type = it }
             Text("Estancia asignada", color = Muted, fontSize = 10.sp)
             Row(
                 Modifier.fillMaxWidth()
@@ -226,47 +201,111 @@ fun AddWorkerMockup(
             PrimaryButton(
                 "Guardar personal",
                 {
-                    val validTime = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
-                    error =
-                        when {
-                            name.isBlank() || email.isBlank() || phone.isBlank() ->
-                                "Completa todos los campos."
-                            !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() ->
-                                "Ingresa un correo electrónico válido."
-                            !validTime.matches(start) || !validTime.matches(end) ->
-                                "Escribe el horario en formato HH:mm."
-                            start >= end -> "La salida debe ser posterior a la entrada."
-                            else -> ""
-                        }
-                    if (error.isEmpty())
-                        onSave(name.trim(), email.trim(), phone.trim(), type, start, end)
+                    error = if (name.isBlank() || name.length > 255) "Escribe el nombre completo." else ""
+                    if (error.isEmpty()) onSave(name.trim(), type)
                 },
                 Icons.Default.Check,
+                enabled = !busy,
             )
             SecondaryButton("Cancelar", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
     }
 }
 
-// Datos de una persona del personal
+// Datos de una persona del personal, con la baja (estatus terminado y fecha de baja) y la opción de eliminar
 @Composable
-fun WorkerDetail(worker: Worker?, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+fun WorkerDetail(
+    worker: Worker?,
+    onBack: () -> Unit,
+    demo: Boolean = true,
+    busy: Boolean = false,
+    online: Boolean = true,
+    onDismiss: ((String) -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
+    var askLeave by rememberSaveable { mutableStateOf(false) }
+    var askDelete by rememberSaveable { mutableStateOf(false) }
+    var leaveDate by rememberSaveable { mutableStateOf(java.time.LocalDate.now(com.example.tc2007b.data.serviceZone).toString()) }
+    var dateError by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader("Detalle del personal", worker?.residence ?: "Personal", back = onBack)
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (worker == null) Text("No se encontró a la persona.", color = Ink)
             else {
-                Text(worker.name, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(worker.name, Modifier.weight(1f), color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Pill(
+                        if (worker.active) "Activo" else "Terminado",
+                        if (worker.active) Green else SoftGray,
+                        if (worker.active) Color(0xFF237452) else Muted,
+                    )
+                }
                 Text(worker.type, color = Muted)
-                Text("Horario: ${worker.start}–${worker.end}", color = Ink)
-                Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
-                Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)
-                if (worker.email.isNotEmpty()) Text("Correo: ${worker.email}", color = Ink)
-                if (worker.phone.isNotEmpty()) Text("Teléfono: ${worker.phone}", color = Ink)
+                if (worker.active) {
+                    Text("Horario: ${worker.start}–${worker.end}", color = Ink)
+                    Text("Entrada: ${worker.entry ?: "Sin registrar"}", color = Ink)
+                    Text("Salida: ${worker.exit ?: "Sin registrar"}", color = Ink)
+                } else {
+                    Text("Fecha de baja: ${worker.leaveDate.ifEmpty { "Sin registrar" }}", color = Ink)
+                }
+                if (!demo && worker.id > 0 && (onDismiss != null || onDelete != null)) {
+                    if (!online) Text("Conéctate a internet para dar de baja o eliminar.", color = Muted, fontSize = 11.sp)
+                    if (worker.active && onDismiss != null) {
+                        PrimaryButton("Dar de baja (terminado)", { dateError = ""; askLeave = true }, Icons.Default.PersonOff, enabled = online && !busy)
+                    }
+                    if (onDelete != null) {
+                        SecondaryButton("Eliminar persona", { askDelete = true }, Icons.Default.Delete)
+                        Text(
+                            "Eliminar es solo para altas capturadas por error. Si ya tiene asistencias, dala de baja para conservar su historial.",
+                            color = Muted,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
             }
             SecondaryButton("Volver", onBack)
-            DemoNote()
+            if (demo) DemoNote()
         }
+    }
+    if (worker != null && askLeave && onDismiss != null) {
+        AlertDialog(
+            onDismissRequest = { askLeave = false },
+            title = { Text("Dar de baja a ${worker.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Su estatus cambiará a terminado y ya no aparecerá para registrar asistencia. Su historial se conserva.", fontSize = 12.sp)
+                    Field("Fecha de baja (AAAA-MM-DD)", leaveDate, { leaveDate = it.take(10) })
+                    if (dateError.isNotEmpty()) Text(dateError, color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val date = try { java.time.LocalDate.parse(leaveDate.trim()) } catch (_: Exception) { null }
+                    val today = java.time.LocalDate.now(com.example.tc2007b.data.serviceZone)
+                    dateError = when {
+                        date == null -> "Escribe la fecha como 2026-12-02."
+                        date.isAfter(today) -> "La fecha de baja no puede ser futura."
+                        else -> ""
+                    }
+                    if (date != null && dateError.isEmpty()) {
+                        askLeave = false
+                        onDismiss(date.toString())
+                    }
+                }, enabled = online && !busy) { Text("Dar de baja") }
+            },
+            dismissButton = { TextButton(onClick = { askLeave = false }) { Text("Cancelar") } },
+        )
+    }
+    if (worker != null && askDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text("Eliminar a ${worker.name}") },
+            text = { Text("Se borrará del catálogo de personal. Esta acción no se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = { askDelete = false; onDelete() }, enabled = online && !busy) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Cancelar") } },
+        )
     }
 }

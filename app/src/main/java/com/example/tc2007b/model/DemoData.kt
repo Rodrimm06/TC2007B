@@ -10,9 +10,6 @@ data class Worker(
     val type: String,
     // Estancia
     val residence: String,
-    // Datos de contacto
-    val email: String = "",
-    val phone: String = "",
     // Horario de turno
     val start: String = "08:00",
     val end: String = "16:00",
@@ -21,6 +18,12 @@ data class Worker(
     val exit: String? = null,
     // Estado del personal
     val active: Boolean = true,
+    val shiftId: Int = 0,
+    val roomId: Int = 0,
+    // Tiene una falta registrada hoy (registro sin hora de entrada)
+    val absent: Boolean = false,
+    // Fecha de baja (AAAA-MM-DD) si su estatus ya no es activo
+    val leaveDate: String = "",
 )
 
 // Registro de una entrada o una salida

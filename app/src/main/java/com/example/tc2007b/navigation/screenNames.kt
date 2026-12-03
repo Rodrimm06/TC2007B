@@ -17,8 +17,6 @@ sealed class ScreenNames(val route: String){
     data object StaffHandle: ScreenNames("staffhandle/{id}"){
         fun createRoute(id: Int)="staffhandle/$id"
     }
-    // Pantalla para ver tareas
-    data object Tasks: ScreenNames("tasks")
     // Pantalla para hacer la asistencia
     data object Attendance: ScreenNames("attendance")
     // Pantalla para agregar personal
