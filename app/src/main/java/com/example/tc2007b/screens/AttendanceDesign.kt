@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.example.tc2007b.components.Avatar
 import com.example.tc2007b.components.Choice
 import com.example.tc2007b.components.DemoNote
+import com.example.tc2007b.data.OpenDeparture
 import com.example.tc2007b.data.Option
 import com.example.tc2007b.data.Shift
 import com.example.tc2007b.components.DetailRow
@@ -79,6 +80,8 @@ fun AttendanceMockup(
     rooms: List<Option> = emptyList(),
     // RF-04: entrada de todos los que aún no la tienen, con el turno y sala para quien no tiene horario
     onAllEntries: ((Shift, Int) -> Unit)? = null,
+    openDepartures: List<OpenDeparture> = emptyList(),
+    onAllExits: ((List<OpenDeparture>) -> Unit)? = null,
     onRegister: (Worker, Boolean, Shift?, Int) -> Unit,
 ) {
     val people = workers.filter { it.residence == residence && it.active && (demo || it.id > 0) }
@@ -98,6 +101,9 @@ fun AttendanceMockup(
             val withoutEntry = people.filter { it.entry == null && !it.absent }
             if (onAllEntries != null && withoutEntry.isNotEmpty()) {
                 AllEntriesCard(withoutEntry, shifts, rooms, busy, onAllEntries)
+            }
+            if (onAllExits != null && openDepartures.isNotEmpty()) {
+                AllExitsCard(openDepartures, busy, onAllExits)
             }
             if (people.isEmpty())
                 Text("No hay personal activo para registrar.", color = Muted, fontSize = 12.sp)
@@ -296,6 +302,46 @@ private fun AllEntriesCard(
             },
             confirmButton = {
                 TextButton(onClick = { confirm = false; onConfirm(shift, room.id) }) { Text("Registrar") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun AllExitsCard(
+    departures: List<OpenDeparture>,
+    busy: Boolean,
+    onConfirm: (List<OpenDeparture>) -> Unit,
+) {
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val people = departures.distinctBy { it.workerId }
+    Column(
+        Modifier.fillMaxWidth().background(PaleBlue, Shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Salida de todos", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("Marca la salida de quienes ya tienen entrada.", color = Muted, fontSize = 11.sp)
+        PrimaryButton(
+            "Registrar salida de todos (${people.size})",
+            { confirm = true },
+            Icons.Default.Logout,
+            enabled = !busy,
+        )
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Registrar salida de todos") },
+            text = {
+                Text("Se registrarán ${departures.size} salida(s) a las $clock para " +
+                    people.joinToString(", ") { it.name } + ".")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirm = false; onConfirm(departures) },
+                    enabled = !busy,
+                ) { Text("Registrar salidas") }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
         )

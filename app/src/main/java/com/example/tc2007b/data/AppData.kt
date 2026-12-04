@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -52,6 +53,16 @@ data class MonthReport(
     val absences: List<String>,
 )
 
+data class OpenDeparture(
+    val workerId: Int,
+    val name: String,
+    val shiftId: Int,
+    val roomId: Int,
+    val entry: LocalTime,
+) {
+    val key get() = workerId to shiftId
+}
+
 data class AppSnapshot(
     val residences: List<Option> = emptyList(),
     val workers: List<Worker> = emptyList(),
@@ -60,6 +71,7 @@ data class AppSnapshot(
     val rooms: List<Option> = emptyList(),
     val queued: List<PendingChange> = emptyList(),
     val hasData: Boolean = false,
+    val openDepartures: List<OpenDeparture> = emptyList(),
 )
 
 class AppData(
@@ -139,6 +151,23 @@ class AppData(
             }
         }
         return saved
+    }
+
+    suspend fun queueExitForAll(session: ApiSession, selected: List<OpenDeparture>): Int = lock.withLock {
+        val now = LocalDateTime.now(serviceZone)
+        val date = now.toLocalDate().toString()
+        val time = now.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
+        val keys = selected.map { it.key }.toSet()
+        val open = openDepartures(session, readCache(session), dao.pending(session.owner), date)
+        val changes = open.filter { it.key in keys && time > it.entry }.map {
+            val body = json(
+                "id_personal" to it.workerId, "id_turno" to it.shiftId, "id_sala" to it.roomId,
+                "fecha" to date, "hora" to time.toString(),
+            )
+            PendingChange(owner = session.owner, kind = "salida", contents = body.toString())
+        }
+        if (changes.isNotEmpty()) dao.addAll(changes)
+        changes.size
     }
 
     // Baja del personal: cambia su estatus y guarda la fecha de baja (fecha_baja en la base)
@@ -328,6 +357,52 @@ class AppData(
         return if (value == null) json("date" to LocalDate.now(serviceZone).toString()) else JSONObject(value)
     }
 
+    // Revisa cada turno de hoy y toma en cuenta las entradas y salidas pendientes del celular.
+    private fun openDepartures(
+        session: ApiSession, contents: JSONObject, pending: List<PendingChange>, date: String,
+    ): List<OpenDeparture> {
+        if (session.profile != role.coordinacion) return emptyList()
+        val people = contents.optJSONArray("workers")?.objects().orEmpty()
+            .filter { it.optInt("estancia_id") == session.residenceId && it.text("estatus") == "ACTIVO" }
+            .associate { it.getInt("id") to it.getString("nombre") }
+        val records = if (contents.text("date") == date) contents.optJSONArray("attendances")?.objects().orEmpty()
+            else emptyList()
+        val recorded = mutableSetOf<Pair<Int, Int>>()
+        val open = mutableMapOf<Pair<Int, Int>, OpenDeparture>()
+
+        fun add(item: JSONObject, timeField: String) {
+            val worker = item.optInt("id_personal")
+            val name = people[worker] ?: return
+            val shift = item.optInt("id_turno")
+            val room = item.optInt("id_sala")
+            val time = item.text(timeField)
+            if (shift > 0 && room > 0 && time.isNotEmpty()) {
+                open[worker to shift] = OpenDeparture(worker, name, shift, room, LocalTime.parse(time))
+            }
+        }
+
+        for (record in records) {
+            recorded.add(record.optInt("id_personal") to record.optInt("id_turno"))
+            if (record.text("hora_salida").isEmpty() && record.text("estatus").uppercase() !in listOf("FALTA", "AUSENTE")) {
+                add(record, "hora_entrada")
+            }
+        }
+        val queuedExits = mutableSetOf<Pair<Int, Int>>()
+        for (change in pending) {
+            if (change.kind != "entrada" && change.kind != "salida") continue
+            val item = JSONObject(change.contents)
+            if (item.text("fecha") != date) continue
+            val key = item.optInt("id_personal") to item.optInt("id_turno")
+            if (change.kind == "salida") {
+                open.remove(key)
+                queuedExits.add(key)
+            } else if (key !in recorded && key !in queuedExits && change.error.isEmpty()) {
+                add(item, "hora")
+            }
+        }
+        return open.values.sortedBy { it.name }
+    }
+
     suspend fun snapshot(session: ApiSession): AppSnapshot = lock.withLock {
         val contents = readCache(session)
         val currentDate = LocalDate.now(serviceZone).toString()
@@ -382,7 +457,10 @@ class AppData(
                 records.add(AttendanceRecord(worker.id, worker.name, worker.type, time, entry, worker.residence))
             }
         }
-        AppSnapshot(offices, workers, records.distinct().sortedByDescending { it.time }, shifts, rooms, pending, contents.has("workers"))
+        AppSnapshot(
+            offices, workers, records.distinct().sortedByDescending { it.time }, shifts, rooms, pending,
+            contents.has("workers"), openDepartures(session, contents, pending, currentDate),
+        )
     }
 
     suspend fun discard(session: ApiSession, id: Int) = lock.withLock { dao.remove(session.owner, id) }

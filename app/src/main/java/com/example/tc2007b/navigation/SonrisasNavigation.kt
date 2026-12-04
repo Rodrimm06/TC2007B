@@ -543,6 +543,28 @@ fun SonrisasApp() {
                                 }
                             }
                         }
+                    },
+                    openDepartures = snapshot.openDepartures,
+                    onAllExits = if (session == null) null else { departures ->
+                        if (!busy) {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val saved = data.queueExitForAll(session, departures)
+                                    snapshot = data.snapshot(session)
+                                    val text = if (saved > 0) "Se guardaron $saved salida(s)."
+                                        else "Todavía no hay salidas nuevas para guardar."
+                                    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                                    refresh(session)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    notice = message(error)
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
                     }) { worker, isEntry, shift, room ->
                     if (session == null) {
                         val index = demoWorkers.indexOfFirst { it.id == worker.id }

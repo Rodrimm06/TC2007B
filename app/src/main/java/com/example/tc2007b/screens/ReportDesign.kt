@@ -1,5 +1,8 @@
 package com.example.tc2007b.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,10 +17,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +39,8 @@ import com.example.tc2007b.data.Incident
 import com.example.tc2007b.data.MonthReport
 import com.example.tc2007b.data.Option
 import com.example.tc2007b.data.Shift
+import com.example.tc2007b.data.attendanceCsv
+import com.example.tc2007b.data.historyCsv
 import com.example.tc2007b.data.serviceZone
 import com.example.tc2007b.model.Worker
 import com.example.tc2007b.ui.theme.Amber
@@ -43,7 +51,12 @@ import com.example.tc2007b.ui.theme.Muted
 import com.example.tc2007b.ui.theme.PaleBlue
 import com.example.tc2007b.ui.theme.Shape
 import com.example.tc2007b.ui.theme.SoftGray
+import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun dateInput(value: String): LocalDate? =
     runCatching { LocalDate.parse(value) }.getOrNull()
@@ -166,21 +179,26 @@ fun ReportMockup(
     onDate: (LocalDate) -> Unit,
     onMode: () -> Unit,
 ) {
+    val inPeriod = if (month != null) incidents?.filter { it.date >= month.from && it.date <= month.until } else null
+    val canExport = residence.isNotBlank() && if (monthly) month?.until == date.toString() && inPeriod != null else daily != null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader(if (monthly) "Reporte histórico" else "Consulta de asistencia", "Dirección · Solo consulta")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Choice("Estancia", residence, residences, onResidence)
             DateSearch(if (monthly) "Fecha final del periodo" else "Fecha de asistencia", date, onDate)
             SecondaryButton(if (monthly) "Ver asistencia por día" else "Ver reporte de 30 días", onMode)
+            val fileName = if (monthly) "reporte-historico-$date.csv" else "asistencia-$date.csv"
+            ExportCsvButton(fileName, canExport) {
+                if (monthly) historyCsv(residence, requireNotNull(month), requireNotNull(inPeriod))
+                else attendanceCsv(residence, date.toString(), requireNotNull(daily))
+            }
             if (feedback.isNotBlank()) Text(feedback, color = Muted, fontSize = 12.sp)
             if (monthly && month != null) {
                 Text("${month.from} a ${month.until}", color = Muted, fontSize = 12.sp)
                 ReportSection("Altas", month.hires)
                 ReportSection("Bajas", month.departures)
                 ReportSection("Ausencias", month.absences)
-                // Solo las incidencias que caen dentro del periodo del reporte (las fechas son AAAA-MM-DD)
-                if (incidents != null) {
-                    val inPeriod = incidents.filter { it.date >= month.from && it.date <= month.until }
+                if (inPeriod != null) {
                     ReportSection("Incidencias", inPeriod.map { "${it.person} · ${it.date} · ${it.type}\n${it.reason}" })
                 }
             }
@@ -212,6 +230,63 @@ fun ReportMockup(
             }
         }
     }
+}
+
+@Composable
+private fun ExportCsvButton(fileName: String, enabled: Boolean, contents: () -> String) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var pendingFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val name = pendingFile
+        pendingFile = null
+        if (name != null) {
+            val source = File(context.cacheDir, name)
+            if (uri == null) source.delete()
+            else {
+                busy = true
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        try {
+                            context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                                source.inputStream().use { it.copyTo(output) }
+                            } != null
+                        } catch (_: Exception) {
+                            false
+                        } finally {
+                            source.delete()
+                        }
+                    }
+                    busy = false
+                    val message = if (saved) "CSV guardado." else "No se pudo guardar el CSV."
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    PrimaryButton("Exportar CSV", {
+        busy = true
+        scope.launch {
+            var source: File? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    source = File.createTempFile("reporte-", ".csv", context.cacheDir)
+                    requireNotNull(source).writeText(contents())
+                }
+                pendingFile = requireNotNull(source).name
+                saveFile.launch(fileName)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                pendingFile = null
+                Toast.makeText(context, "No se pudo preparar el CSV.", Toast.LENGTH_SHORT).show()
+            } finally {
+                if (pendingFile != source?.name) source?.delete()
+                busy = false
+            }
+        }
+    }, enabled = enabled && !busy && pendingFile == null)
 }
 
 @Composable

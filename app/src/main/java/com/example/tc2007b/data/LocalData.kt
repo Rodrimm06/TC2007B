@@ -37,6 +37,9 @@ interface LocalDataDao {
     @Insert
     suspend fun add(change: PendingChange): Long
 
+    @Insert
+    suspend fun addAll(changes: List<PendingChange>)
+
     @Query("SELECT * FROM pending_changes WHERE owner = :owner ORDER BY id")
     suspend fun pending(owner: String): List<PendingChange>
 

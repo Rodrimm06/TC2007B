@@ -6,7 +6,6 @@ App de TC2007B para consultar personal y registrar asistencia en las estancias d
 
 - `app/` contiene la app Android en Kotlin.
 - `backend/` contiene FastAPI, PostgreSQL y la configuración de Docker.
-- `API/` conserva el ejercicio anterior de la clase.
 
 ## Levantar el proyecto
 
