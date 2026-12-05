@@ -530,7 +530,8 @@ def registrar_personal(p: personal, u = Depends(requiere_rol("COORDINADORA"))):
 	revisar_estancia(u, p.estancia_id)
 	conn = conectar()
 	cur = conn.cursor()
-	cur.execute("INSERT INTO personal (estancia_id, nombre, tipo) VALUES (%s, %s, %s) RETURNING *", (p.estancia_id, p.nombre, p.tipo))
+		# La fecha de alta se toma de Monterrey, igual que la baja
+	cur.execute("INSERT INTO personal (estancia_id, nombre, tipo, fecha_alta) VALUES (%s, %s, %s, %s) RETURNING *", (p.estancia_id, p.nombre, p.tipo, ahora().date()))
 	persona = cur.fetchone()
 	conn.commit()
 	conn.close()

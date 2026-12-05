@@ -372,9 +372,8 @@ fun SonrisasApp() {
                     }
                     nav.navigate(destination) {
                         val start = if (direction) ScreenNames.Direction.route else ScreenNames.Coordinator.route
-                        popUpTo(start) { saveState = true }
+                        popUpTo(start)
                         launchSingleTop = true
-                        restoreState = true
                     }
                 }
             }
